@@ -8,19 +8,20 @@
   **primera creación** del volumen `pgdata`.
 - `migrations/002–004` — baseline aplicado a mano antes del runner; no se
   tocan (`002_unaccent`, `003_secop_contratos`, `004_investigaciones`).
-- `migrations/005–017` — se aplican con el runner (tracking en
+- `migrations/005–021` — se aplican con el runner (tracking en
   `schema_migrations`, una transacción por archivo):
   `005_identity`, `006_totp`, `007_billing`, `008_payments`, `009_account`,
   `010_chat`, `011_chat_projects`, `012_project_files`, `013_chat_models`,
   `014_chat_memory`, `015_file_sospechoso`, `016_conv_topics`,
-  `017_session_mfa`.
+  `017_session_mfa`, `018_gemini_3072`, `019_consents`, `020_access`,
+  `021_indices_hot`.
 
 ## Uso
 
 ```powershell
 # BD limpia desde cero:
 docker compose up -d db        # aplica init.sql al crear el volumen
-cd apps/api; npm run migrate   # aplica 005→017 (005–019 según regex)
+cd apps/api; npm run migrate   # aplica 005→021
 ```
 
 ```powershell

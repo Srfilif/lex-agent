@@ -46,19 +46,11 @@ async function migratePg(db: DbDriver): Promise<void> {
       continue;
     }
     const sql = readFileSync(join(MIGRATIONS_DIR, f), 'utf8');
-    const client = await db.connect();
-    try {
-      await client.query('BEGIN');
+    await db.transact(async (client) => {
       await client.query(sql);
       await client.query('INSERT INTO schema_migrations (name) VALUES ($1)', [f]);
-      await client.query('COMMIT');
-      console.log(`ok ${f}`);
-    } catch (e) {
-      await client.query('ROLLBACK');
-      throw e;
-    } finally {
-      client.release();
-    }
+    });
+    console.log(`ok ${f}`);
   }
 }
 

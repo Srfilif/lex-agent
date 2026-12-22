@@ -24,7 +24,7 @@ export default function CookieNotice(): React.ReactElement | null {
   }
 
   return (
-    <div className="cookie-notice" role="dialog" aria-label="Aviso de cookies">
+    <div className="cookie-notice" role="region" aria-label="Aviso de cookies">
       <p className="cookie-notice-text">
         Usamos almacenamiento técnico necesario para tu sesión y, si quieres, para recordar el
         tema. Sin analítica ni publicidad de terceros.{' '}

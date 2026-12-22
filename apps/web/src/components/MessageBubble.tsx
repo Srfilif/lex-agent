@@ -113,7 +113,7 @@ export default function MessageBubble({
                 aria-label="Copiar respuesta"
               >
                 {copiado ? <Check /> : <Copy />}
-                {copiado ? ' Copiado' : ' Copiar'}
+                {copiado ? <span role="status"> Copiado</span> : ' Copiar'}
               </Button>
             )}
             {puedeRegenerar && isLast && (

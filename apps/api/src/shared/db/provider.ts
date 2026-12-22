@@ -26,6 +26,11 @@ export interface DbDriver {
   query(text: string, params?: unknown[]): Promise<DbRows>;
   exec(script: string): Promise<void>;
   connect(): Promise<DbClient>;
+  /**
+   * Bloque transaccional (BEGIN..COMMIT/ROLLBACK + release). En sqlite además
+   * serializa: la conexión es única y los awaits intercalarían escritores.
+   */
+  transact<T>(fn: (client: DbClient) => Promise<T>): Promise<T>;
   end(): Promise<void>;
 }
 
@@ -49,6 +54,8 @@ interface SqliteDb {
 
 export class SqliteDriver implements DbDriver {
   private db: SqliteDb | null = null;
+  /** Mutex: una sola conexión compartida; todo acceso pasa por aquí. */
+  private gate: Promise<void> = Promise.resolve();
 
   constructor(private readonly filePath: string) {}
 
@@ -68,7 +75,21 @@ export class SqliteDriver implements DbDriver {
     return this.db;
   }
 
-  async query(text: string, params: unknown[] = []): Promise<DbRows> {
+  private async locked<T>(fn: () => Promise<T>): Promise<T> {
+    const prev = this.gate;
+    let release!: () => void;
+    this.gate = new Promise<void>((r) => {
+      release = r;
+    });
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      release();
+    }
+  }
+
+  private async queryInner(text: string, params: unknown[]): Promise<DbRows> {
     const pos = toPositional(text, params);
     const sql = pos.text;
     const args = pos.params.map(serializeParam);
@@ -81,13 +102,40 @@ export class SqliteDriver implements DbDriver {
     return { rows: [], rowCount: Number(r.changes) };
   }
 
+  async query(text: string, params: unknown[] = []): Promise<DbRows> {
+    return this.locked(() => this.queryInner(text, params));
+  }
+
   async exec(script: string): Promise<void> {
-    this.conn().exec(script);
+    return this.locked(async () => {
+      this.conn().exec(script);
+    });
   }
 
   async connect(): Promise<DbClient> {
-    const query = (text: string, params?: unknown[]): Promise<DbRows> => this.query(text, params);
+    // Sentencias sueltas (atómicas por sí solas). Para BEGIN..COMMIT úsese transact().
+    const query = (text: string, params?: unknown[]): Promise<DbRows> =>
+      this.locked(() => this.queryInner(text, params ?? []));
     return { query, release: (): void => undefined };
+  }
+
+  async transact<T>(fn: (client: DbClient) => Promise<T>): Promise<T> {
+    return this.locked(async () => {
+      const client: DbClient = {
+        query: (text: string, params?: unknown[]): Promise<DbRows> =>
+          this.queryInner(text, params ?? []),
+        release: (): void => undefined,
+      };
+      await client.query('BEGIN');
+      try {
+        const out = await fn(client);
+        await client.query('COMMIT');
+        return out;
+      } catch (e) {
+        await client.query('ROLLBACK');
+        throw e;
+      }
+    });
   }
 
   async end(): Promise<void> {
@@ -137,6 +185,21 @@ export class PgDriver implements DbDriver {
     };
   }
 
+  async transact<T>(fn: (client: DbClient) => Promise<T>): Promise<T> {
+    const client = await this.connect();
+    await client.query('BEGIN');
+    try {
+      const out = await fn(client);
+      await client.query('COMMIT');
+      return out;
+    } catch (e) {
+      await client.query('ROLLBACK');
+      throw e;
+    } finally {
+      client.release();
+    }
+  }
+
   async end(): Promise<void> {
     await this.pool.end();
   }
@@ -144,7 +207,14 @@ export class PgDriver implements DbDriver {
 
 export function createDriver(cfg: AppConfig): DbDriver {
   if (cfg.databaseProvider === 'sqlite') return new SqliteDriver(cfg.sqlitePath);
-  const pool = new Pool({ connectionString: cfg.databaseUrl, max: 10 });
+  const pool = new Pool({
+    connectionString: cfg.databaseUrl,
+    max: 10,
+    // Una consulta lenta no debe colgar el pool para siempre.
+    statement_timeout: 30000,
+    connectionTimeoutMillis: 5000,
+    idleTimeoutMillis: 30000,
+  });
   pool.on('error', (e: Error) => {
     // eslint-disable-next-line no-console
     console.warn(`[db] error de pool (degradado): ${e.message}`);

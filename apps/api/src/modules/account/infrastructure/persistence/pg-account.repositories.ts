@@ -168,9 +168,7 @@ export class PgAccountPrivacyRepository implements AccountPrivacyRepository {
   }
 
   async deleteAccount(userId: string, now: Date): Promise<DeletionSummary> {
-    const client = await this.db.raw.connect();
-    try {
-      await client.query('BEGIN');
+    return this.db.raw.transact(async (client) => {
       // 1. Anonimizar identidad (la fila se conserva por integridad de facturación).
       await client.query(
         `UPDATE users SET email = 'deleted_' || id || '@deleted.local',
@@ -223,12 +221,12 @@ export class PgAccountPrivacyRepository implements AccountPrivacyRepository {
         userId,
       ]);
       // 8. Uso/pagos/suscripciones se conservan (obligación legal; titular anonimizado).
+      // El evento de borrado no re-vincula user_id (columna NULL; id solo en meta).
       await client.query(
         `INSERT INTO security_events (user_id, type, success, meta)
-         VALUES ($1, 'cuenta_eliminada', true, '{}')`,
-        [userId],
+         VALUES (NULL, 'cuenta_eliminada', true, $1)`,
+        [JSON.stringify({ user_id: userId })],
       );
-      await client.query('COMMIT');
       return {
         sessionsRevoked: sess.rowCount ?? 0,
         subscriptionCanceled: (sub.rowCount ?? 0) > 0,
@@ -236,11 +234,6 @@ export class PgAccountPrivacyRepository implements AccountPrivacyRepository {
         webhooksStripped: wh.rowCount ?? 0,
         investigationsDetached: inv.rowCount ?? 0,
       };
-    } catch (e) {
-      await client.query('ROLLBACK');
-      throw e;
-    } finally {
-      client.release();
-    }
+    });
   }
 }

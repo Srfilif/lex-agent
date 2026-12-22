@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Moon, Scale, ShieldCheck, Sparkles, Sun } from 'lucide-react';
-import { clearSession, fetchAccessMode, getEmail, isLoggedIn, logout } from './auth';
+import { clearSession, fetchAccessMode, getEmail, logout, restoreSession } from './auth';
 import {
   fetchConsentimientos,
   fetchMe,
@@ -126,7 +126,8 @@ function authDeRuta(ruta: string): RutaAuth | null {
 
 export default function App(): React.ReactElement {
   const [ruta, setRuta] = useState(normalizarRutaInicial);
-  const [authed, setAuthed] = useState(isLoggedIn());
+  const [authed, setAuthed] = useState(false);
+  const [listo, setListo] = useState(false);
   const [email, setEmail] = useState(getEmail());
   const [me, setMe] = useState<Me | null>(null);
   const [prefs, setPrefs] = useState<Preferencias | null>(null);
@@ -148,6 +149,26 @@ export default function App(): React.ReactElement {
   });
   const [consentimientos, setConsentimientos] = useState<ConsentState | null>(null);
   const [accesoAbierto, setAccesoAbierto] = useState(true);
+
+  // Arranque: restaura sesión desde la cookie httpOnly antes de decidir rutas.
+  useEffect(() => {
+    let vivo = true;
+    restoreSession()
+      .then((ok) => {
+        if (!vivo) return;
+        if (ok) {
+          setAuthed(true);
+          setEmail(getEmail());
+        }
+        setListo(true);
+      })
+      .catch(() => {
+        if (vivo) setListo(true);
+      });
+    return () => {
+      vivo = false;
+    };
+  }, []);
 
   // Entrada de invitado solo en modo abierto (el servidor decide; esto es UI).
   useEffect(() => {
@@ -230,6 +251,7 @@ export default function App(): React.ReactElement {
 
   // Guardas de ruta: raíz, sesión y acceso al área privada.
   useEffect(() => {
+    if (!listo) return;
     if (leerTokenCompartido(ruta)) return;
     const auth = authDeRuta(ruta);
     const v = vistaDeRuta(ruta);
@@ -249,7 +271,7 @@ export default function App(): React.ReactElement {
       setInvitado(false);
       navegar(`/login?next=${encodeURIComponent(ruta)}`, true);
     }
-  }, [ruta, authed, invitado]);
+  }, [ruta, authed, invitado, listo]);
 
   // Al cambiar de vista, volver arriba y llevar el foco al contenido.
   useEffect(() => {
@@ -376,6 +398,16 @@ export default function App(): React.ReactElement {
           </p>
         </footer>
         <CookieNotice />
+      </div>
+    );
+  }
+
+  if (!listo) {
+    return (
+      <div className="app" style={{ gridTemplateColumns: 'minmax(0, 1fr)' }}>
+        <p role="status" style={{ padding: 24 }}>
+          Cargando sesión…
+        </p>
       </div>
     );
   }

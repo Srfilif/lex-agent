@@ -51,8 +51,15 @@ export interface RateLimitResult {
   retryAfterSec: number;
 }
 
+export type RateLimitOnError = 'open' | 'closed';
+
 export interface RateLimiter {
-  consume(key: string, limit: number, windowSec: number): Promise<RateLimitResult>;
+  /**
+   * Consume de la ventana. onError decide ante fallo del backend:
+   * 'open' (default) deja pasar; 'closed' niega. Úsese 'closed' en rutas
+   * sensibles (credenciales, MFA, reset) y gasto (investigar anónimo).
+   */
+  consume(key: string, limit: number, windowSec: number, onError?: RateLimitOnError): Promise<RateLimitResult>;
 }
 
 /** Meta de la petición para auditoría (IP/UA nunca como autenticadores). */

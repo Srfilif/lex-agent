@@ -120,7 +120,14 @@ export default function Sidebar({
         <Menu />
         <span className="hidden max-[860px]:inline">Conversaciones</span>
       </Button>
-      {open && <div className="side-overlay" onClick={onToggleOpen} aria-hidden="true" />}
+      {open && (
+        <button
+          type="button"
+          className="side-overlay"
+          onClick={onToggleOpen}
+          aria-label="Cerrar panel de conversaciones"
+        />
+      )}
       <aside className={`sidebar${open ? ' abierta' : ''}`} aria-label="Chats y proyectos">
         <div className="side-head">
           <strong>Conversaciones</strong>
@@ -483,6 +490,7 @@ function Proyectos({
                   type="button"
                   className="mini"
                   title="Renombrar proyecto"
+                  aria-label="Renombrar proyecto"
                   onClick={() => {
                     setEditando(p.id);
                     setDraftNombre(p.name);
@@ -496,6 +504,7 @@ function Proyectos({
                 type="button"
                 className="mini"
                 title="Ver o editar instrucciones"
+                aria-label="Ver o editar instrucciones"
                 onClick={() => {
                   if (editInstrId === p.id) setEditInstrId(null);
                   else {
@@ -512,6 +521,7 @@ function Proyectos({
                     type="button"
                     className="mini danger"
                     title="Confirmar borrado del proyecto (los chats se conservan)"
+                    aria-label="Confirmar borrado del proyecto"
                     onClick={() => {
                       setConfirm(null);
                       void onDelete(p.id);
@@ -519,7 +529,7 @@ function Proyectos({
                   >
                     <Check size={12} />
                   </button>
-                  <button type="button" className="mini" title="Cancelar" onClick={() => setConfirm(null)}>
+                  <button type="button" className="mini" title="Cancelar" aria-label="Cancelar borrado" onClick={() => setConfirm(null)}>
                     <X size={12} />
                   </button>
                 </>
@@ -528,6 +538,7 @@ function Proyectos({
                   type="button"
                   className="mini danger"
                   title="Borrar proyecto (los chats se conservan)"
+                  aria-label="Borrar proyecto"
                   onClick={() => setConfirm(p.id)}
                 >
                   <Trash2 size={12} />

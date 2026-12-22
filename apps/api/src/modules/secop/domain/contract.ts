@@ -24,7 +24,8 @@ export interface ContratoResumido {
 
 export interface ResultadoContratos {
   contratos: ContratoResumido[];
-  fecha_consulta: string;
+  /** null cuando nunca se sincronizó (no se inventa "ahora"). */
+  fecha_consulta: string | null;
   modo: string;
   dataset: string;
 }

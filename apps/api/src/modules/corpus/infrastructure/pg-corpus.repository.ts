@@ -24,11 +24,12 @@ export class PgCorpusRepository implements CorpusRepository {
       params.push(v);
       where.push(cond.replace('?', `$${params.length}`));
     };
+    // ESCAPE explícito: pg lo asume, sqlite lo exige (sin él, \%/\_ escapan mal).
     const like = (col: string): string =>
-      this.db.isSqlite ? `LOWER(${col}) LIKE LOWER(?)` : `${col} ILIKE ?`;
+      this.db.isSqlite ? `LOWER(${col}) LIKE LOWER(?) ESCAPE '\\'` : `${col} ILIKE ? ESCAPE '\\'`;
     if (f.tipo) push('d.tipo = ?', f.tipo);
     if (f.emisor) push(like('d.emisor'), `%${escapeLike(f.emisor)}%`);
-    if (f.numero) push('d.numero LIKE ?', f.numero);
+    if (f.numero) push("d.numero LIKE ? ESCAPE '\\'", escapeLike(f.numero));
     if (f.jurisdiccion) push('d.jurisdiccion = ?', f.jurisdiccion);
     if (f.tema) push(like('d.tema'), `%${escapeLike(f.tema)}%`);
     return { clause: where.length ? `AND ${where.join(' AND ')}` : '', params };
@@ -39,17 +40,25 @@ export class PgCorpusRepository implements CorpusRepository {
     numeroRef: string | undefined,
     f: CorpusFiltros,
   ): Promise<ChunkRow[]> {
+    // Solo dígitos: "Art. 2" no debe traer 20/24/240; otra forma → vacío.
+    if (!/^\d+$/.test(articulo)) return [];
     const { clause, params } = this.filters(f);
     const sp = [...params, `%Art. ${articulo}%`];
     let sq = `SELECT c.chunk_id, c.ruta, c.texto, c.texto_contexto,
                      d.titulo, d.numero, d.tipo, d.url_original, d.vigencia, d.autoridad, d.fecha_consulta
               FROM chunks c JOIN documents d ON d.id = c.doc_id
               WHERE c.ruta LIKE $${sp.length} ${clause}`;
+    // Ancla: excluye "Art. {N}<dígito>" (prefijos largos). Quedan N exacto,
+    // ordinales (2o) y numerales (> num.), en pg y sqlite por igual.
+    for (let dig = 0; dig <= 9; dig++) {
+      sp.push(`%Art. ${articulo}${dig}%`);
+      sq += ` AND c.ruta NOT LIKE $${sp.length}`;
+    }
     if (numeroRef) {
       sp.push(numeroRef);
       sq += ` AND d.numero LIKE $${sp.length}`;
     }
-    sq += ' LIMIT 5';
+    sq += ' ORDER BY c.ruta, c.chunk_id LIMIT 5';
     const r = await this.db.raw.query(sq, sp);
     return r.rows;
   }
@@ -182,6 +191,18 @@ export class PgCorpusRepository implements CorpusRepository {
     }
   }
 
+  async embeddingDims(): Promise<number | null> {
+    if (this.db.isSqlite) return null;
+    const r = await this.db.raw.query(
+      `SELECT format_type(a.atttypid, a.atttypmod) AS t
+       FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+       WHERE c.relname = 'chunks' AND a.attname = 'embedding' AND NOT a.attisdropped`,
+    );
+    const t = String((r.rows[0] as { t?: unknown } | undefined)?.t ?? '');
+    const m = t.match(/^vector\((\d+)\)$/);
+    return m ? Number(m[1]) : null;
+  }
+
   async documentStats(): Promise<DocumentoCobertura[]> {
     const r = await this.db.raw.query(
       `SELECT d.titulo, d.numero, d.tipo, d.emisor, d.jurisdiccion, d.vigencia,
@@ -216,15 +237,14 @@ export class PgCorpusRepository implements CorpusRepository {
     doc: NuevoDocumento,
     chunks: NuevoChunk[],
   ): Promise<{ docId: string; chunks: number }> {
-    const client = await this.db.raw.connect();
-    try {
-      await client.query('BEGIN');
+    return this.db.raw.transact(async (client) => {
       const saved = await client.query(
         `INSERT INTO documents
           (titulo, emisor, tipo, fecha, numero, tema, autoridad,
-           url_original, fecha_consulta, version, hash_contenido, estado_procesamiento, vigencia)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,CURRENT_DATE,'texto_original',$9,'procesado',
-                 COALESCE($10,'vigencia_desconocida'))
+           url_original, fecha_consulta, version, hash_contenido, estado_procesamiento, vigencia,
+           jurisdiccion)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,COALESCE($12,CURRENT_DATE),'texto_original',$9,'procesado',
+                 COALESCE($10,'vigencia_desconocida'),COALESCE($11,'CO'))
          RETURNING id`,
         [
           doc.titulo,
@@ -237,6 +257,8 @@ export class PgCorpusRepository implements CorpusRepository {
           doc.url_original,
           doc.hash,
           doc.vigencia ?? null,
+          doc.jurisdiccion?.trim() || null,
+          doc.fecha_consulta ?? null,
         ],
       );
       const docId = saved.rows[0].id as string;
@@ -256,13 +278,7 @@ export class PgCorpusRepository implements CorpusRepository {
           ],
         );
       }
-      await client.query('COMMIT');
       return { docId, chunks: chunks.length };
-    } catch (e) {
-      await client.query('ROLLBACK');
-      throw e;
-    } finally {
-      client.release();
-    }
+    });
   }
 }

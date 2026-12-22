@@ -34,6 +34,7 @@ import {
 } from '../../application/sessions';
 import { VerifyMfaLogin } from '../../application/totp';
 import { AuthErrorFilter } from './auth-error.filter';
+import { RawReq, metaOf } from './request-meta';
 import { AuthGuard, AuthUser } from './auth.guard';
 import {
   REFRESH_COOKIE,
@@ -53,22 +54,6 @@ import {
   ResetPasswordDto,
   TokenDto,
 } from './dto';
-
-interface RawReq {
-  headers: Record<string, string | string[] | undefined>;
-  ip?: string;
-}
-
-function metaOf(req: RawReq): RequestMeta {
-  const h = (k: string): string | null => {
-    const v = req.headers[k];
-    if (Array.isArray(v)) return v[0] ?? null;
-    return v ?? null;
-  };
-  const xff = h('x-forwarded-for');
-  const ip = (xff?.split(',')[0]?.trim() || req.ip || null) as string | null;
-  return { ip, userAgent: h('user-agent') };
-}
 
 function refreshFrom(req: RawReq, body?: RefreshDto): string | null {
   if (body?.refresh_token) return body.refresh_token;
@@ -129,7 +114,9 @@ export class AuthController {
       { email: dto.email, password: dto.password, deviceLabel: dto.device_label },
       metaOf(req),
     );
-    setRefreshCookie(res, r['refresh_token'] as string, this.cfg.auth);
+    // MFA pendiente no trae refresh_token: no envenenar la cookie.
+    const rt = r['refresh_token'];
+    if (typeof rt === 'string' && rt) setRefreshCookie(res, rt, this.cfg.auth);
     return r;
   }
 

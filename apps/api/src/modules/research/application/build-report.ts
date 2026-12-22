@@ -1,5 +1,8 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { AGENT_BILLING, AgentBillingPort } from '../../billing';
+import { CORPUS_REPOSITORY, CorpusRepository } from '../../corpus';
+import { limiteExcedido, RATE_LIMITER, RateLimiter, RequestMeta } from '../../identity';
+import { TtlCache } from '../../../shared/cache/ttl-cache';
 import {
   INVESTIGATION_REPOSITORY,
   InvestigationRepository,
@@ -12,24 +15,43 @@ import { VERIFICATION_PORT, VerificarInvestigacion } from './ports';
 // Compone respuesta, verificación, fuentes y traza; no consulta tablas.
 @Injectable()
 export class BuildReport {
+  // Veredictos cacheados 1h (cap 200): releer no re-quema al juez ni re-cobra.
+  // Las investigaciones son inmutables; el TTL acota desactualización vs corpus.
+  private readonly veredictos = new TtlCache<VerificationResult>();
+
   constructor(
     @Inject(INVESTIGATION_REPOSITORY) private readonly repo: InvestigationRepository,
     @Inject(VERIFICATION_PORT) private readonly verifier: VerificarInvestigacion,
     @Inject(AGENT_BILLING) private readonly billing: AgentBillingPort,
+    @Inject(RATE_LIMITER) private readonly limiter: RateLimiter,
+    @Inject(CORPUS_REPOSITORY) private readonly corpus: CorpusRepository,
   ) {}
 
-  async execute(id: string, userId: string | null = null): Promise<Record<string, unknown>> {
+  async execute(
+    id: string,
+    userId: string | null = null,
+    meta: RequestMeta | null = null,
+  ): Promise<Record<string, unknown>> {
+    const key = userId ? `informe:${userId}` : `informe-anon:${meta?.ip ?? 'sin-ip'}`;
+    const rl = await this.limiter.consume(key, userId ? 100 : 20, 3600, userId ? 'open' : 'closed');
+    if (!rl.allowed) throw limiteExcedido(rl.retryAfterSec);
     const inv = await this.repo.findById(id);
     if (!inv) throw new InvestigationNotFoundError();
-    const v = await this.verifier.verificar(id);
-    if (userId) {
-      await this.billing.recordVerification(
-        userId,
-        id,
-        v.juez.usage.prompt,
-        v.juez.usage.completion,
-        v.juez.costo_usd,
-      );
+    // Dueño: las atribuidas solo las ve su autor; 404 sin distinción (no filtra).
+    if (inv.userId !== null && inv.userId !== userId) throw new InvestigationNotFoundError();
+    let v = this.veredictos.get(id);
+    if (!v) {
+      v = await this.verifier.verificar(id);
+      this.veredictos.set(id, v);
+      if (userId) {
+        await this.billing.recordVerification(
+          userId,
+          id,
+          v.juez.usage.prompt,
+          v.juez.usage.completion,
+          v.juez.costo_usd,
+        );
+      }
     }
     const L: string[] = [];
     L.push(`# Informe de investigación`);
@@ -82,7 +104,8 @@ export class BuildReport {
       ? (inv.trace as Array<{ paso: number; tool_calls: Array<{ name: string }> }>)
       : [];
     for (const p of traza) {
-      L.push(`- Paso ${p.paso}: ${p.tool_calls.map((t) => `\`${t.name}\``).join(', ')}`);
+      const llamadas = Array.isArray(p.tool_calls) ? p.tool_calls : [];
+      L.push(`- Paso ${p.paso}: ${llamadas.map((t) => `\`${t.name}\``).join(', ')}`);
     }
     L.push(``);
     L.push(`## Ficha técnica`);
@@ -94,7 +117,7 @@ export class BuildReport {
     L.push(``);
     L.push(`## Limitaciones`);
     L.push(`- Vigencia normativa no verificada salvo indicación en el fragmento.`);
-    L.push(`- Corpus: 3 documentos (1407 chunks); sin sentencias todavía.`);
+    L.push(`- ${await this.fichaCorpus()}`);
     L.push(`- Datos SECOP sincronizados (calidad variable); señales = indicios, no acusaciones.`);
     L.push(`- Esto no es asesoría jurídica; verifique las fuentes antes de actuar.`);
     return {
@@ -107,5 +130,16 @@ export class BuildReport {
       traza,
       costo_usd: String(inv.costUsd),
     };
+  }
+
+  /** Ficha de corpus viva (nunca un literal fosilizado en la plantilla). */
+  private async fichaCorpus(): Promise<string> {
+    const stats = await this.corpus.documentStats();
+    const chunks = stats.reduce((a, s) => a + (s.chunks ?? 0), 0);
+    const sentencias = stats.filter((s) => s.tipo === 'sentencia').length;
+    return (
+      `Corpus: ${stats.length} documentos (${chunks} chunks)` +
+      (sentencias ? `, incluye ${sentencias} con sentencias.` : '; sin sentencias todavía.')
+    );
   }
 }

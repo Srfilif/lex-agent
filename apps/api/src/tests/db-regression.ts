@@ -210,6 +210,35 @@ async function main(): Promise<void> {
     `SELECT count(*) = 1 AS ok FROM information_schema.columns
      WHERE table_name = 'auth_sessions' AND column_name = 'mfa_ok'`,
   );
+  await check(
+    '018 chunks.embedding vector(3072)',
+    `SELECT format_type(a.atttypid, a.atttypmod) = 'vector(3072)' AS ok
+     FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+     WHERE c.relname = 'chunks' AND a.attname = 'embedding' AND NOT a.attisdropped`,
+  );
+  await check(
+    '019 users consentimiento (4 cols)',
+    `SELECT count(*) = 4 AS ok FROM information_schema.columns
+     WHERE table_name = 'users' AND column_name IN
+       ('terms_version', 'terms_accepted_at', 'privacy_version', 'privacy_accepted_at')`,
+  );
+  await check(
+    '020 tablas access',
+    `SELECT count(*) = 2 AS ok FROM information_schema.tables
+     WHERE table_name IN ('access_whitelist', 'access_codes')`,
+  );
+  await check(
+    '021 índices hot (12)',
+    `SELECT count(*) = 12 AS ok FROM pg_indexes WHERE indexname IN
+       ('idx_secop_id_contrato', 'idx_chunks_ruta_trgm', 'idx_messages_created',
+        'idx_sessions_last_seen', 'idx_secev_created', 'idx_usage_created_kind',
+        'idx_secop_entidad_trgm', 'idx_secop_proveedor_trgm', 'idx_secop_objeto_trgm',
+        'idx_secop_desc_trgm', 'idx_secop_modalidad_trgm', 'idx_secop_estado_trgm')`,
+  );
+  await check(
+    '021 idx_users_email redundante fuera',
+    `SELECT count(*) = 0 AS ok FROM pg_indexes WHERE indexname = 'idx_users_email'`,
+  );
   await pool.end();
   if (fails) {
     console.log(`${fails} regresión(es) rota(s)`);

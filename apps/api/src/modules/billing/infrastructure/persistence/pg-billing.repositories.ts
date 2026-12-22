@@ -4,6 +4,9 @@ import { Db } from '../../../../db';
 import { asBool, asDate, asJson } from '../../../../shared/db/dialect';
 import { Entitlements, Plan } from '../../domain/plan';
 import {
+  ApplyFailedInput,
+  ApplySucceededInput,
+  BillingApplyRepository,
   ConsumeResult,
   PaymentRepository,
   PlanRepository,
@@ -113,9 +116,7 @@ export class PgSubscriptionRepository implements SubscriptionRepository {
   }
 
   async grant(userId: string, planCode: string, until: Date, now: Date): Promise<Subscription> {
-    const client = await this.db.raw.connect();
-    try {
-      await client.query('BEGIN');
+    return this.db.raw.transact(async (client) => {
       await client.query(
         `UPDATE subscriptions SET status = 'canceled', updated_at = $2
          WHERE user_id = $1 AND status IN ('trialing', 'active', 'past_due')`,
@@ -126,14 +127,8 @@ export class PgSubscriptionRepository implements SubscriptionRepository {
          VALUES ($1, $2, 'active', $3, $4, $3, $3) RETURNING *`,
         [userId, planCode, now, until],
       );
-      await client.query('COMMIT');
       return toSub(r.rows[0] as SubRow);
-    } catch (e) {
-      await client.query('ROLLBACK');
-      throw e;
-    } finally {
-      client.release();
-    }
+    });
   }
 
   async save(s: Subscription): Promise<void> {
@@ -158,6 +153,8 @@ export class PgUsageRepository implements UsageRepository {
     invUnits: number,
     tokenUnits: number,
   ): Promise<ConsumeResult> {
+    // Transacción manual a propósito: revierte ESCRITURAS parciales en dos
+    // salidas tempranas, algo que transact() (commit-al-retornar) no expresa.
     const client = await this.db.raw.connect();
     try {
       await client.query('BEGIN');
@@ -210,9 +207,7 @@ export class PgUsageRepository implements UsageRepository {
   }
 
   async record(event: UsageEventProps, period: string): Promise<'ok' | 'duplicado'> {
-    const client = await this.db.raw.connect();
-    try {
-      await client.query('BEGIN');
+    return this.db.raw.transact(async (client) => {
       const ins = await client.query(
         `INSERT INTO usage_events
           (user_id, kind, units, tokens_in, tokens_out, cost_usd, idempotency_key, ref_type, ref_id)
@@ -223,10 +218,8 @@ export class PgUsageRepository implements UsageRepository {
           event.costUsd, event.idempotencyKey, event.refType, event.refId,
         ],
       );
-      if (!ins.rowCount) {
-        await client.query('ROLLBACK');
-        return 'duplicado';
-      }
+      // Duplicado: el INSERT fue no-op, no hay nada que revertir.
+      if (!ins.rowCount) return 'duplicado';
       // sqlite no acepta alias en INSERT: sin calificar equivale a la fila actual.
       const upsertPeriods = this.db.isSqlite
         ? `INSERT INTO usage_periods (user_id, period, investigations, tokens, updated_at)
@@ -245,14 +238,8 @@ export class PgUsageRepository implements UsageRepository {
         event.units,
         event.tokensIn + event.tokensOut,
       ]);
-      await client.query('COMMIT');
       return 'ok';
-    } catch (e) {
-      await client.query('ROLLBACK');
-      throw e;
-    } finally {
-      client.release();
-    }
+    });
   }
 
   async periodUsage(userId: string, period: string): Promise<PeriodUsage> {
@@ -422,5 +409,111 @@ export class PgSubscriptionEventRepository implements SubscriptionEventRepositor
       meta: asJson<Record<string, unknown>>(w.meta, {}),
       createdAt: asDate(w.created_at),
     }));
+  }
+}
+
+@Injectable()
+export class PgBillingApplyRepository implements BillingApplyRepository {
+  constructor(private readonly db: Db) {}
+
+  async applySucceeded(input: ApplySucceededInput): Promise<Subscription | null> {
+    return this.db.raw.transact(async (client) => {
+      // Transición condicional: solo pending→succeeded gana (idempotente ante carreras).
+      const upd = await client.query(
+        `UPDATE payments SET status = 'succeeded', updated_at = $2
+         WHERE id = $1 AND status = 'pending'`,
+        [input.paymentId, input.now],
+      );
+      // Sin filas: el UPDATE fue no-op, no hay nada que revertir.
+      if (!upd.rowCount) return null;
+      await client.query(
+        `UPDATE subscriptions SET status = 'canceled', updated_at = $2
+         WHERE user_id = $1 AND status IN ('trialing', 'active', 'past_due')`,
+        [input.userId, input.now],
+      );
+      const r = await client.query(
+        `INSERT INTO subscriptions (user_id, plan_code, status, current_period_start, current_period_end, created_at, updated_at)
+         VALUES ($1, $2, 'active', $3, $4, $3, $3) RETURNING *`,
+        [input.userId, input.planCode, input.now, input.until],
+      );
+      const sub = toSub(r.rows[0] as SubRow);
+      await client.query(
+        `INSERT INTO subscription_events
+          (subscription_id, user_id, type, from_status, to_status, meta)
+         VALUES ($1,$2,'pago_ok',NULL,$3,$4)`,
+        [
+          sub.snapshot.id,
+          input.userId,
+          sub.snapshot.status,
+          JSON.stringify({ payment: input.paymentId, provider_event: input.providerEventId }),
+        ],
+      );
+      return sub;
+    });
+  }
+
+  async applyFailed(input: ApplyFailedInput): Promise<'ok' | 'ya'> {
+    return this.db.raw.transact(async (client) => {
+      const upd = await client.query(
+        `UPDATE payments SET status = 'failed', updated_at = $2
+         WHERE id = $1 AND status = 'pending'`,
+        [input.paymentId, input.now],
+      );
+      if (!upd.rowCount) return 'ya';
+      // Solo active→past_due (misma guarda que canTransitionTo): from fijo.
+      if (input.subscriptionId) {
+        const sub = await client.query(
+          `UPDATE subscriptions SET status = 'past_due', updated_at = $3
+           WHERE id = $1 AND user_id = $2 AND status = 'active'`,
+          [input.subscriptionId, input.userId, input.now],
+        );
+        if (sub.rowCount) {
+          await client.query(
+            `INSERT INTO subscription_events
+              (subscription_id, user_id, type, from_status, to_status, meta)
+             VALUES ($1,$2,'pago_fallo','active','past_due',$3)`,
+            [
+              input.subscriptionId,
+              input.userId,
+              JSON.stringify({ payment: input.paymentId, provider_event: input.providerEventId }),
+            ],
+          );
+        }
+      }
+      return 'ok';
+    });
+  }
+
+  async applyRefunded(input: ApplyFailedInput): Promise<'ok' | 'ya'> {
+    return this.db.raw.transact(async (client) => {
+      const upd = await client.query(
+        `UPDATE payments SET status = 'refunded', updated_at = $2
+         WHERE id = $1 AND status = 'succeeded'`,
+        [input.paymentId, input.now],
+      );
+      if (!upd.rowCount) return 'ya';
+      // Auditoría contra la viva (misma selección que findLiveByUser); sin corte.
+      const live = await client.query(
+        `SELECT id, status FROM subscriptions WHERE user_id = $1
+         AND status IN ('trialing', 'active', 'past_due')
+         ORDER BY current_period_end DESC LIMIT 1`,
+        [input.userId],
+      );
+      if (live.rowCount) {
+        const w = live.rows[0] as { id: string; status: string };
+        await client.query(
+          `INSERT INTO subscription_events
+            (subscription_id, user_id, type, from_status, to_status, meta)
+           VALUES ($1,$2,'reembolso',$3,$3,$4)`,
+          [
+            w.id,
+            input.userId,
+            w.status,
+            JSON.stringify({ payment: input.paymentId, provider_event: input.providerEventId }),
+          ],
+        );
+      }
+      return 'ok';
+    });
   }
 }

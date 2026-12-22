@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { PanelRight, PanelRightClose } from 'lucide-react';
+import { ArrowDown, PanelRight, PanelRightClose } from 'lucide-react';
 import { AuthHttpError, mensajeError } from '../auth';
 import { fetchPreferencias } from '../cuenta';
 import {
@@ -93,6 +93,12 @@ export default function ChatShell({
   const [sourcesOpen, setSourcesOpen] = useState(
     () => typeof window === 'undefined' || window.innerWidth > 1240,
   );
+  const [abajo, setAbajo] = useState(true);
+  const [reduceMotion] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+  );
+  const reopenRef = useRef<HTMLButtonElement | null>(null);
+  const fuentesAbiertas = useRef(false);
   const [input, setInput] = useState(borradorInicial);
   const [sending, setSending] = useState(false);
   const [citaChunk, setCitaChunk] = useState<string | null>(null);
@@ -203,13 +209,41 @@ export default function ChatShell({
     void refreshList(archivedRef.current, f);
   }
 
+  // Auto-scroll solo si ya estaba abajo (no arrastra a quien lee historial).
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
+    if (abajo) bottomRef.current?.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth' });
+  }, [messages, abajo, reduceMotion]);
+
+  function bajar(): void {
+    setAbajo(true);
+    bottomRef.current?.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth' });
+  }
+
+  // Panel de fuentes como overlay: Escape lo cierra y el foco vuelve al reabrir.
+  useEffect(() => {
+    if (!sourcesOpen) return;
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') setSourcesOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [sourcesOpen]);
+
+  useEffect(() => {
+    if (sourcesOpen) {
+      fuentesAbiertas.current = true;
+      return;
+    }
+    if (fuentesAbiertas.current) {
+      fuentesAbiertas.current = false;
+      reopenRef.current?.focus();
+    }
+  }, [sourcesOpen]);
 
   async function select(id: string): Promise<void> {
     abortRef.current?.abort();
     setActiveId(id);
+    setAbajo(true);
     setCitaChunk(null);
     setCitaSecop(null);
     setGlobalError('');
@@ -711,7 +745,13 @@ export default function ChatShell({
             onRevocar={() => void revocar()}
           />
         )}
-        <div className="chat-scroll">
+        <div
+          className="chat-scroll"
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            setAbajo(el.scrollHeight - el.scrollTop - el.clientHeight < 120);
+          }}
+        >
           <div className="chat-inner">
             {filtro.kind === 'proyecto' &&
               (() => {
@@ -759,6 +799,18 @@ export default function ChatShell({
               ))}
             </ol>
             <div ref={bottomRef} />
+            {!abajo && messages.length > 0 && (
+              <div className="bajar-wrap">
+                <button
+                  type="button"
+                  className="bajar-pill"
+                  onClick={bajar}
+                  aria-label="Bajar al final de la conversación"
+                >
+                  <ArrowDown size={14} /> Bajar
+                </button>
+              </div>
+            )}
             {sugerencias.length > 0 && !sending && (
               <div className="ejemplos" aria-label="Preguntas sugeridas" style={{ marginBottom: 'var(--space-4)' }}>
                 {sugerencias.map((s) => (
@@ -814,6 +866,15 @@ export default function ChatShell({
         </div>
       </div>
       {sourcesOpen && (
+        <button
+          type="button"
+          className="sources-backdrop"
+          onClick={() => setSourcesOpen(false)}
+          aria-label="Cerrar panel de fuentes"
+          tabIndex={-1}
+        />
+      )}
+      {sourcesOpen && (
         <div className="chat-side" aria-label="Panel de fuentes">
           <div className="sources-head">
             <h2>
@@ -858,6 +919,7 @@ export default function ChatShell({
       {!sourcesOpen && (
         <button
           type="button"
+          ref={reopenRef}
           className="sources-reopen"
           onClick={() => setSourcesOpen(true)}
           aria-label="Abrir panel de fuentes"

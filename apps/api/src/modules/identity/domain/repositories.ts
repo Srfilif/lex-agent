@@ -30,6 +30,11 @@ export interface UserRepository {
 export interface SessionRepository {
   insert(s: AuthSession): Promise<void>;
   save(s: AuthSession): Promise<void>;
+  /**
+   * Rotación atómica: revoca `old` (solo si sigue viva) e inserta `next`.
+   * 'conflicto' = otro worker rotó primero con el mismo token (trátese como reúso).
+   */
+  rotate(old: AuthSession, next: AuthSession): Promise<'ok' | 'conflicto'>;
   findById(id: string): Promise<AuthSession | null>;
   findByRefreshHash(hash: string): Promise<AuthSession | null>;
   findByPrevHash(hash: string): Promise<AuthSession | null>;

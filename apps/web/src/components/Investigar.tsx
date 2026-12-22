@@ -13,6 +13,8 @@ import {
 } from 'lucide-react';
 import type { Informe } from '../api';
 import { API, api } from '../api';
+import { isLoggedIn } from '../auth';
+import { informeAuthed, investigarAuthed } from '../chatApi';
 import Fragmento from './Fragmento';
 import Secop from './Secop';
 import { Alert, AlertDescription } from './ui/alert';
@@ -62,9 +64,11 @@ export default function Investigar(): React.ReactElement {
     setCita(null);
     try {
       setPaso('El agente investiga con normas, jurisprudencia y SECOP…');
-      const inv = await api.investigar(pregunta.trim());
+      // Autenticados investigan atribuidos (cuotas); invitados, anónimo legacy.
+      const authed = isLoggedIn();
+      const inv = authed ? await investigarAuthed(pregunta.trim()) : await api.investigar(pregunta.trim());
       setPaso('Verificando citas y armando el informe…');
-      const rep = await api.informe(inv.id);
+      const rep = authed ? await informeAuthed(inv.id) : await api.informe(inv.id);
       setInforme(rep);
     } catch (err) {
       setError((err as Error).message);
@@ -119,6 +123,7 @@ export default function Investigar(): React.ReactElement {
             onChange={(e) => setPregunta(e.target.value)}
             placeholder="Ej.: ¿Bajo qué condiciones puede la administración celebrar un contrato de prestación de servicios sin convocatoria pública?"
             className="min-h-28"
+            maxLength={8000}
           />
           <div className="invest-form-foot">
             <div className="ejemplos" style={{ margin: 0 }}>
@@ -128,6 +133,9 @@ export default function Investigar(): React.ReactElement {
                 </button>
               ))}
             </div>
+            <span className={`composer-count${pregunta.length > 7600 ? ' cerca' : ''}`}>
+              {pregunta.length > 0 ? `${pregunta.length}/8000` : ''}
+            </span>
             <Button type="submit" disabled={loading || !pregunta.trim()}>
               {loading ? (
                 <>

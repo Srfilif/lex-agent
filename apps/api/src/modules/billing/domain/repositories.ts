@@ -10,6 +10,7 @@ export const USAGE_REPOSITORY = Symbol('USAGE_REPOSITORY');
 export const PAYMENT_REPOSITORY = Symbol('PAYMENT_REPOSITORY');
 export const WEBHOOK_REPOSITORY = Symbol('WEBHOOK_REPOSITORY');
 export const SUBSCRIPTION_EVENT_REPOSITORY = Symbol('SUBSCRIPTION_EVENT_REPOSITORY');
+export const BILLING_APPLY_REPOSITORY = Symbol('BILLING_APPLY_REPOSITORY');
 
 export interface PlanRepository {
   listActive(): Promise<Array<{ plan: Plan; entitlements: Entitlements }>>;
@@ -84,4 +85,41 @@ export interface SubscriptionEventRow extends SubscriptionEventInput {
 export interface SubscriptionEventRepository {
   append(e: SubscriptionEventInput): Promise<void>;
   listBySubscription(subscriptionId: string, limit: number): Promise<SubscriptionEventRow[]>;
+}
+
+export interface ApplySucceededInput {
+  paymentId: string;
+  userId: string;
+  planCode: string;
+  until: Date;
+  now: Date;
+  providerEventId: string;
+}
+
+export interface BillingApplyRepository {
+  /**
+   * Marca el pago succeeded + concede la suscripción + audita el evento,
+   * todo en UNA transacción. Devuelve null si el pago ya no estaba pending
+   * (otro worker aplicó primero); nunca deja un pago succeeded sin derecho.
+   */
+  applySucceeded(input: ApplySucceededInput): Promise<Subscription | null>;
+  /**
+   * Marca el pago failed + pasa la sub a mora + audita, en UNA transacción.
+   * 'ya' si el pago ya no estaba pending. Sin sub viva no hay evento
+   * (requiere subscriptionId), igual que antes.
+   */
+  applyFailed(input: ApplyFailedInput): Promise<'ok' | 'ya'>;
+  /**
+   * Marca el pago refunded + audita contra la sub viva (sin cortarla: acceso
+   * hasta fin de periodo), en UNA transacción. 'ya' si ya no estaba succeeded.
+   */
+  applyRefunded(input: ApplyFailedInput): Promise<'ok' | 'ya'>;
+}
+
+export interface ApplyFailedInput {
+  paymentId: string;
+  userId: string;
+  subscriptionId: string | null;
+  now: Date;
+  providerEventId: string;
 }

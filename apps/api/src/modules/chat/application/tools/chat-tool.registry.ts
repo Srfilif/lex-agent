@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { ToolDef } from '../../../../shared/llm';
 import { SearchNormasTool } from './search-norms.tool';
 import { SecopContractsTool } from './secop-contracts.tool';
-import { AgentContext, ChatTool, ToolResult } from './types';
+import { AgentContext, ChatTool, CitaAsignada, ToolResult } from './types';
 
 @Injectable()
 export class ChatToolRegistry {
@@ -32,6 +32,12 @@ export class ChatToolRegistry {
       return { text: 'argumentos inválidos', hits: [] };
     }
     return tool.execute(args, ctx);
+  }
+
+  /** Enmarca hits con la numeración global del agente (null si no hay marco). */
+  frame(name: string, items: CitaAsignada[]): string | null {
+    if (!items.length) return null;
+    return this.byName.get(name)?.frameHits(items) ?? null;
   }
 
   private unknown(name: string): ToolResult {

@@ -67,7 +67,7 @@ export class RegisterUser {
     if (input.termsAccepted !== true || input.privacyAccepted !== true) {
       throw operacionNoPermitida('debe aceptar los términos y autorizar el tratamiento de datos');
     }
-    const rl = await this.limiter.consume(`register:${meta.ip ?? 'sin-ip'}`, 5, 3600);
+    const rl = await this.limiter.consume(`register:${meta.ip ?? 'sin-ip'}`, 5, 3600, 'closed');
     if (!rl.allowed) throw limiteExcedido(rl.retryAfterSec);
     const email = parseEmail(input.email);
     const password = parsePassword(input.password);
@@ -143,9 +143,14 @@ export class LoginUser {
     input: { email: string; password: string; deviceLabel?: string },
     meta: RequestMeta,
   ): Promise<Record<string, unknown>> {
-    const rl = await this.limiter.consume(`login:${meta.ip ?? 'sin-ip'}`, 10, 60);
+    const rl = await this.limiter.consume(`login:${meta.ip ?? 'sin-ip'}`, 10, 60, 'closed');
     if (!rl.allowed) throw limiteExcedido(rl.retryAfterSec);
     const email = parseEmail(input.email);
+    // Por cuenta además de por IP (IPs rotadas no eluden). Umbral generoso:
+    // 30/hora frena fuerza bruta dirigida sin bloquear humanos (el reseteo
+    // por correo sigue disponible si un atacante quema la cuota).
+    const rlCuenta = await this.limiter.consume(`login-cuenta:${email}`, 30, 3600, 'closed');
+    if (!rlCuenta.allowed) throw limiteExcedido(rlCuenta.retryAfterSec);
     const user = await this.users.findByEmail(email);
     if (!user) {
       // Costo similar al verify real para no filtrar existencia por tiempo.

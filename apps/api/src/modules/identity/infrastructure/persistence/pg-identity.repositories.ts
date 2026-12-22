@@ -125,11 +125,11 @@ export class PgUserRepository implements UserRepository {
     if (!search) return { clause: '', params: [] };
     if (this.db.isSqlite) {
       return {
-        clause: 'WHERE LOWER(email) LIKE LOWER($1)',
+        clause: "WHERE LOWER(email) LIKE LOWER($1) ESCAPE '\\'",
         params: [`%${escapeLike(search)}%`],
       };
     }
-    return { clause: 'WHERE email ILIKE $1', params: [`%${escapeLike(search)}%`] };
+    return { clause: "WHERE email ILIKE $1 ESCAPE '\\'", params: [`%${escapeLike(search)}%`] };
   }
 
   async list(q: UserListQuery): Promise<User[]> {
@@ -218,6 +218,35 @@ export class PgSessionRepository implements SessionRepository {
         revoke_reason = $4, user_agent = $5, ip = $6 WHERE id = $1`,
       [p.id, p.lastSeenAt, p.revokedAt, p.revokeReason, p.userAgent?.slice(0, 300) ?? null, p.ip],
     );
+  }
+
+  async rotate(old: AuthSession, next: AuthSession): Promise<'ok' | 'conflicto'> {
+    const o = old.snapshot;
+    const n = next.snapshot;
+    return this.db.raw.transact(async (client) => {
+      // Solo la viva gana: si otro worker rotó primero, 0 filas → conflicto.
+      const rev = await client.query(
+        `UPDATE auth_sessions SET last_seen_at = $2, revoked_at = $3, revoke_reason = $4
+         WHERE id = $1 AND revoked_at IS NULL`,
+        [o.id, o.lastSeenAt, o.revokedAt, o.revokeReason],
+      );
+      if (!rev.rowCount) return 'conflicto';
+      await client.query(
+        `INSERT INTO auth_sessions
+          (id, user_id, refresh_hash, family, prev_hash, created_at, last_seen_at,
+           expires_at, revoked_at, revoke_reason, device_label, user_agent, ip, mfa_ok)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+        [
+          n.id, n.userId, n.refreshHash, n.family, n.prevHash, n.createdAt, n.lastSeenAt,
+          n.expiresAt, n.revokedAt, n.revokeReason,
+          n.deviceLabel?.slice(0, 80) ?? null,
+          n.userAgent?.slice(0, 300) ?? null,
+          n.ip,
+          n.mfaOk,
+        ],
+      );
+      return 'ok';
+    });
   }
 
   async findById(id: string): Promise<AuthSession | null> {
@@ -406,9 +435,7 @@ export class PgRecoveryCodeRepository implements RecoveryCodeRepository {
   constructor(private readonly db: Db) {}
 
   async replaceAll(userId: string, codeHashes: string[]): Promise<void> {
-    const client = await this.db.raw.connect();
-    try {
-      await client.query('BEGIN');
+    return this.db.raw.transact(async (client) => {
       await client.query('DELETE FROM recovery_codes WHERE user_id = $1', [userId]);
       for (const h of codeHashes) {
         await client.query('INSERT INTO recovery_codes (user_id, code_hash) VALUES ($1, $2)', [
@@ -416,13 +443,7 @@ export class PgRecoveryCodeRepository implements RecoveryCodeRepository {
           h,
         ]);
       }
-      await client.query('COMMIT');
-    } catch (e) {
-      await client.query('ROLLBACK');
-      throw e;
-    } finally {
-      client.release();
-    }
+    });
   }
 
   async findByHash(codeHash: string): Promise<RecoveryCodeRow | null> {

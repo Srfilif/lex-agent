@@ -29,9 +29,14 @@ export class SearchDocuments {
     @Inject(EMBEDDING_PORT) private readonly embeddings: EmbeddingPort,
   ) {}
 
-  async execute(q: string, f: SearchFiltros = {}): Promise<{ hits: SearchHit[]; ms: number }> {
+  async execute(
+    q: string,
+    f: SearchFiltros = {},
+  ): Promise<{ hits: SearchHit[]; ms: number; degradado?: boolean }> {
     const t0 = Date.now();
     const topK = Math.min(Math.max(f.topK ?? 8, 1), 20);
+    // true solo si la pata vectorial falló habiendo hecho falta (ver abajo).
+    let degradado = false;
     const filtros = {
       tipo: f.tipo,
       emisor: f.emisor,
@@ -57,6 +62,7 @@ export class SearchDocuments {
         .catch((e: Error): string[] => {
           // eslint-disable-next-line no-console
           console.warn(`[corpus] embeddings no disponibles, solo FTS: ${e.message}`);
+          degradado = true;
           return [];
         });
       const [ftsIds, vecIds] = await Promise.all([ftsP, vecP]);
@@ -72,7 +78,8 @@ export class SearchDocuments {
         hits.push(...rerank(q, hibridos)); // D3: rerank determinista solo híbridos
       }
     }
-    return { hits: hits.slice(0, topK), ms: Date.now() - t0 };
+    // La clave solo existe degradada: los contratos sanos no cambian.
+    return { hits: hits.slice(0, topK), ms: Date.now() - t0, ...(degradado ? { degradado: true as const } : {}) };
   }
 
   /** D1: cobertura honesta del corpus (conteos + documentos con vigencia). */

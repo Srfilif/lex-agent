@@ -77,6 +77,7 @@ CREATE INDEX IF NOT EXISTS idx_secop_entidad ON secop_contratos (nombre_entidad)
 CREATE INDEX IF NOT EXISTS idx_secop_proveedor ON secop_contratos (proveedor_adjudicado);
 CREATE INDEX IF NOT EXISTS idx_secop_firma ON secop_contratos (fecha_de_firma DESC);
 CREATE INDEX IF NOT EXISTS idx_secop_valor ON secop_contratos (valor_del_contrato);
+CREATE INDEX IF NOT EXISTS idx_secop_id_contrato ON secop_contratos (id_contrato);
 
 CREATE TABLE IF NOT EXISTS schema_migrations (
   name       TEXT PRIMARY KEY,
@@ -101,7 +102,7 @@ CREATE TABLE IF NOT EXISTS users (
   privacy_version     TEXT NULL,
   privacy_accepted_at TEXT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_users_email ON users (email);
+-- (021: idx_users_email era redundante con UNIQUE(email); no se crea)
 
 CREATE TABLE IF NOT EXISTS one_time_tokens (
   id          TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-' || '4' || substr(hex(randomblob(2)), 2) || '-' || substr('89ab', 1 + (abs(random()) % 4), 1) || substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6)))),
@@ -134,6 +135,7 @@ CREATE TABLE IF NOT EXISTS auth_sessions (
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON auth_sessions (user_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_family ON auth_sessions (family);
 CREATE INDEX IF NOT EXISTS idx_sessions_prev ON auth_sessions (prev_hash);
+CREATE INDEX IF NOT EXISTS idx_sessions_last_seen ON auth_sessions (last_seen_at);
 
 CREATE TABLE IF NOT EXISTS security_events (
   id         TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-' || '4' || substr(hex(randomblob(2)), 2) || '-' || substr('89ab', 1 + (abs(random()) % 4), 1) || substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6)))),
@@ -146,6 +148,7 @@ CREATE TABLE IF NOT EXISTS security_events (
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 CREATE INDEX IF NOT EXISTS idx_secev_user_time ON security_events (user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_secev_created ON security_events (created_at);
 
 CREATE TABLE IF NOT EXISTS totp_configs (
   user_id      TEXT PRIMARY KEY REFERENCES users (id) ON DELETE CASCADE,
@@ -210,6 +213,7 @@ CREATE TABLE IF NOT EXISTS usage_events (
   created_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 CREATE INDEX IF NOT EXISTS idx_usage_user_time ON usage_events (user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_usage_created_kind ON usage_events (created_at, kind);
 CREATE TABLE IF NOT EXISTS usage_periods (
   user_id        TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
   period         TEXT NOT NULL,
@@ -311,6 +315,7 @@ CREATE TABLE IF NOT EXISTS messages (
   created_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 CREATE INDEX IF NOT EXISTS idx_msg_conv ON messages (conversation_id, created_at, id);
+CREATE INDEX IF NOT EXISTS idx_messages_created ON messages (created_at);
 
 CREATE TABLE IF NOT EXISTS projects (
   id           TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-' || '4' || substr(hex(randomblob(2)), 2) || '-' || substr('89ab', 1 + (abs(random()) % 4), 1) || substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6)))),

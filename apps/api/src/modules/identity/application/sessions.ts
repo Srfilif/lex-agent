@@ -42,7 +42,7 @@ export class RefreshSession {
   ) {}
 
   async execute(refreshToken: string, meta: RequestMeta): Promise<Record<string, unknown>> {
-    const rl = await this.limiter.consume(`refresh:${meta.ip ?? 'sin-ip'}`, 60, 60);
+    const rl = await this.limiter.consume(`refresh:${meta.ip ?? 'sin-ip'}`, 60, 60, 'closed');
     if (!rl.allowed) throw limiteExcedido(rl.retryAfterSec);
     const now = new Date();
     const inactivityMs = this.cfg.auth.inactivityDays * 86400 * 1000;
@@ -73,8 +73,12 @@ export class RefreshSession {
     await this.gate.checkSession(user, meta);
     const nextRefresh = this.gen.randomToken();
     const next = s.rotate(now, this.gen.uuid(), this.gen.sha256hex(nextRefresh));
-    await this.sessions.save(s);
-    await this.sessions.insert(next);
+    // Atómico: revoca+inserta o nada (un crash ya no deja al usuario fuera).
+    const r = await this.sessions.rotate(s, next);
+    if (r === 'conflicto') {
+      // Mismo token usado dos veces a la vez → trátalo como reúso.
+      await this.compromise(s.family, s.userId, meta);
+    }
     return {
       access_token: this.access.issueAccess(user.id, next.id, user.role, next.mfaOk),
       refresh_token: nextRefresh,

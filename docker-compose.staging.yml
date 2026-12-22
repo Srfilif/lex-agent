@@ -2,9 +2,13 @@
 # Uso: docker compose -f docker-compose.yml -f docker-compose.staging.yml up --build -d
 # Exige secretos vía entorno (falla rápido si faltan); CORS cerrado a staging.
 services:
+  db:
+    environment:
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?staging exige DB_PASSWORD (no usa el default lexdev)}
   api:
     environment:
       NODE_ENV: production
+      DATABASE_URL: postgres://lex:${DB_PASSWORD:?staging exige DB_PASSWORD}@db:5432/lexdb
       AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:?staging exige AUTH_JWT_SECRET}
       AUTH_SECURE_COOKIES: 'true'
       TOTP_ENCRYPTION_KEY: ${TOTP_ENCRYPTION_KEY:?staging exige TOTP_ENCRYPTION_KEY}
@@ -14,3 +18,6 @@ services:
       CORS_ORIGINS: ${CORS_ORIGINS:-https://staging.lex.local}
       APP_BASE_URL: ${APP_BASE_URL:-https://staging.lex.local}
       ADMIN_MFA_REQUIRED: 'true'
+  web:
+    environment:
+      API_URL: ${API_URL:-https://staging.lex.local}

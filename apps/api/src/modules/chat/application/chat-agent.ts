@@ -9,8 +9,8 @@ import { Inject, Injectable } from '@nestjs/common';
 import { ChatMsg, LLM_CHAT, LlmChatPort } from '../../../shared/llm';
 import { AppConfig, CONFIG } from '../../../shared/config';
 import { Citation, HistoryMsg } from '../domain/conversation';
-import { AgentContext, ChatToolRegistry, ToolHit } from './tools';
-import { numberCitations } from './citations';
+import { AgentContext, ChatToolRegistry } from './tools';
+import { NumeradorGlobal, alinearCitas } from './citations';
 import { ensureDisclaimer, esAbstencion } from '../domain/guardrails';
 
 const MAX_TOOL_ROUNDS = 3;
@@ -67,7 +67,8 @@ export class ChatAgent {
       uso.total += u.total;
     };
     const conv: ChatMsg[] = history.map((m) => ({ role: m.role, content: m.content }));
-    const found: ToolHit[] = [];
+    // Numeración global: lo que ve el modelo ([n]) es lo que se persiste.
+    const numerador = new NumeradorGlobal(MAX_CITATIONS);
     // B10: el disclaimer se garantiza cuando hubo herramientas.
     let toolsUsed = false;
 
@@ -97,7 +98,7 @@ export class ChatAgent {
         if (!r.content) warnVacio('directa');
         events.onToken(content);
         // Abstención: sin citas (las recuperadas serían ruido engañoso).
-        const citas = esAbstencion(content) ? [] : numberCitations(found, MAX_CITATIONS);
+        const citas = esAbstencion(content) ? [] : alinearCitas(content, numerador.citas());
         return { content, citations: citas, usage: uso, model: usedModel };
       }
       conv.push({
@@ -113,17 +114,17 @@ export class ChatAgent {
         events.onTool(tc.name);
         toolsUsed = true;
         const { text, hits } = await this.tools.execute(tc.name, tc.args, ctx);
-        for (const h of hits) {
-          if (found.length < MAX_CITATIONS * 2) found.push(h);
-        }
-        conv.push({ role: 'tool', content: text.slice(0, 4000), tool_call_id: tc.id });
+        // Números globales (estables ante duplicados); extras como contexto sin número.
+        const items = numerador.asignar(hits);
+        const framed = this.tools.frame(tc.name, items) ?? text;
+        conv.push({ role: 'tool', content: framed.slice(0, 4000), tool_call_id: tc.id });
       }
     }
 
     // Respuesta final SIN tools (no-stream): con fuentes numeradas y orden
     // explícita de responder solo texto (el modelo inventa tools si se lo pides
     // por stream). El texto viaja como un solo evento token.
-    const citations = numberCitations(found, MAX_CITATIONS);
+    const citations = numerador.citas();
     const fuentes = citations.map((c) => `[${c.n}] ${c.ruta} — ${c.titulo}`).join('\n');
     conv.push({
       role: 'user',
@@ -171,7 +172,7 @@ export class ChatAgent {
       final = ensureDisclaimer(final, toolsUsed);
     }
     events.onToken(final);
-    const finalCitas = esAbstencion(final) ? [] : citations;
+    const finalCitas = esAbstencion(final) ? [] : alinearCitas(final, citations);
     return { content: final, citations: finalCitas, usage: uso, model: usedModel };
   }
 

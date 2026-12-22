@@ -1,0 +1,29 @@
+name: Bug
+description: Reportar un comportamiento incorrecto
+labels: [bug]
+body:
+  - type: textarea
+    id: que-pasa
+    attributes:
+      label: ¿Qué pasa?
+      description: Comportamiento observado vs esperado, con pasos para reproducir.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Versión/entorno
+      description: Commit o fecha, SO, navegador (si aplica), proveedor de LLM/embeddings.
+  - type: textarea
+    id: evidencia
+    attributes:
+      label: Evidencia
+      description: Logs, capturas, respuestas de la API (sin secretos ni tokens).
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Antes de enviar
+      options:
+        - label: Busqué issues abiertos/duplicados
+        - label: Puedo reproducirlo en una instalación limpia (o explico por qué no)
+        - label: No incluye secretos, tokens ni datos personales

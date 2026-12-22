@@ -19,27 +19,29 @@ export class PgSecopRepository implements SecopRepository {
       conds.push(cond.replace('?', `$${params.length}`));
     };
     // sqlite: LIKE es ASCII; LOWER en ambos lados aproxima el ILIKE.
+    // ESCAPE explícito: pg lo asume, sqlite lo exige (pat() escapa con \).
     const col = (c: string): string => (sqlite ? `LOWER(${c})` : c);
     const like = sqlite ? 'LIKE' : 'ILIKE';
+    const ESC = "ESCAPE '\\'";
     const pat = (v: string): string => {
       const e = escapeLike(v);
       return sqlite ? e.toLowerCase() : e;
     };
-    if (f.entidad) push(`${col('nombre_entidad')} ${like} '%' || ? || '%'`, pat(f.entidad));
-    if (f.proveedor) push(`${col('proveedor_adjudicado')} ${like} '%' || ? || '%'`, pat(f.proveedor));
+    if (f.entidad) push(`${col('nombre_entidad')} ${like} '%' || ? || '%' ${ESC}`, pat(f.entidad));
+    if (f.proveedor) push(`${col('proveedor_adjudicado')} ${like} '%' || ? || '%' ${ESC}`, pat(f.proveedor));
     if (f.objeto) {
       params.push(pat(f.objeto));
       const p = params.length;
       conds.push(
-        `(${col('objeto_del_contrato')} ${like} '%' || $${p} || '%' OR ${col('descripcion_del_proceso')} ${like} '%' || $${p} || '%')`,
+        `(${col('objeto_del_contrato')} ${like} '%' || $${p} || '%' ${ESC} OR ${col('descripcion_del_proceso')} ${like} '%' || $${p} || '%' ${ESC})`,
       );
     }
     if (Number.isFinite(f.valorMin)) push('valor_del_contrato >= ?', f.valorMin);
     if (Number.isFinite(f.valorMax)) push('valor_del_contrato <= ?', f.valorMax);
     if (f.modalidad) {
-      push(`${col('modalidad_de_contratacion')} ${like} '%' || ? || '%'`, pat(f.modalidad));
+      push(`${col('modalidad_de_contratacion')} ${like} '%' || ? || '%' ${ESC}`, pat(f.modalidad));
     }
-    if (f.estado) push(`${col('estado_contrato')} ${like} '%' || ? || '%'`, pat(f.estado));
+    if (f.estado) push(`${col('estado_contrato')} ${like} '%' || ? || '%' ${ESC}`, pat(f.estado));
     if (f.anio) {
       push(
         sqlite

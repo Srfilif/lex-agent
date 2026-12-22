@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { AppConfig, CONFIG } from '../../../shared/config';
+import { UserMutex } from '../../../shared/mutex/user-mutex';
 import { costoTokens } from '../../../shared/pricing';
 import { limiteExcedido, RATE_LIMITER, RateLimiter } from '../../identity';
 import { AGENT_BILLING, AgentBillingPort } from '../../billing';
@@ -32,6 +33,10 @@ const HISTORY_CHARS = 24000;
 
 @Injectable()
 export class SendChatMessage {
+  // Un mensaje en vuelo por usuario: acota el sobre-giro de cuota a ~1 mensaje
+  // y evita historiales intercalados. Solo 1 réplica (ver UserMutex).
+  private readonly turnos = new UserMutex();
+
   constructor(
     private readonly agent: ChatAgent,
     @Inject(AGENT_BILLING) private readonly billing: AgentBillingPort,
@@ -155,6 +160,15 @@ export class SendChatMessage {
     const hit = moderate(content);
     if (hit === 'crisis') throw apoyoCrisis();
     if (hit === 'ilícito') throw contenidoNoPermitido();
+    return this.turnos.run(userId, () => this.enviar(userId, input, content, events));
+  }
+
+  private async enviar(
+    userId: string,
+    input: { conversationId: string | null; content: string; model?: string; projectId?: string },
+    content: string,
+    events: AgentEvents,
+  ): Promise<Record<string, unknown>> {
     const reserve = await this.billing.reserveChat(userId);
     const sel = this.select(input.model, reserve.modelos);
 
@@ -204,6 +218,15 @@ export class SendChatMessage {
     if (!rl.allowed) throw limiteExcedido(rl.retryAfterSec);
     const row = await this.convs.findById(input.conversationId);
     if (!row || row.userId !== userId) throw conversacionNoEncontrada();
+    return this.turnos.run(userId, () => this.regenerar(userId, input, row, events));
+  }
+
+  private async regenerar(
+    userId: string,
+    input: { conversationId: string; model?: string },
+    row: { projectId: string | null },
+    events: AgentEvents,
+  ): Promise<Record<string, unknown>> {
     const reserve = await this.billing.reserveChat(userId);
     const sel = this.select(input.model, reserve.modelos);
 

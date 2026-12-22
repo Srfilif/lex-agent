@@ -10,7 +10,7 @@ export class SearchController {
   async search(@Query() query: SearchQueryDto): Promise<Record<string, unknown>> {
     const { q, top_k, tipo, emisor, numero, jurisdiccion, tema } = query;
     if (!q?.trim()) return { error: 'falta parámetro q', hits: [] };
-    const { hits, ms } = await this.svc.execute(q.trim(), {
+    const r = await this.svc.execute(q.trim(), {
       topK: top_k,
       tipo: tipo || undefined,
       emisor: emisor || undefined,
@@ -18,7 +18,7 @@ export class SearchController {
       jurisdiccion: jurisdiccion || undefined,
       tema: tema || undefined,
     });
-    return { q, count: hits.length, ms, hits };
+    return { q, count: r.hits.length, ms: r.ms, hits: r.hits, ...(r.degradado ? { degradado: true } : {}) };
   }
 
   @Get('documentos')

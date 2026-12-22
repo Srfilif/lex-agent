@@ -31,7 +31,7 @@ const faqs = [
   },
   {
     q: '¿Qué cubre el corpus?',
-    a: 'Depende de la instalación. En el despliegue actual se trabaja con normativa de contratación estatal y constitucional, jurisprudencia relacionada y datos de SECOP II. No es una base universal de todo el ordenamiento colombiano.',
+    a: 'Depende de la instalación. En el despliegue actual: Constitución Política, Ley 80/1993, Ley 1150/2007 y datos de SECOP II. La jurisprudencia (sentencias) y los decretos están en roadmap, aún no ingeridos. No es una base universal de todo el ordenamiento colombiano.',
   },
   {
     q: '¿Cómo se protege mi cuenta?',
@@ -416,9 +416,9 @@ export default function LandingPage() {
               </h2>
               <p>
                 Kelsyx trabaja sobre el corpus que tenga cargado cada instalación. En el
-                despliegue actual: normativa de contratación estatal y constitucional,
-                jurisprudencia relacionada y datos de SECOP II. No es una base universal de todo
-                el ordenamiento.
+                despliegue actual: Constitución Política, Ley 80/1993, Ley 1150/2007 y
+                datos de SECOP II (sentencias y decretos en roadmap). No es una base
+                universal de todo el ordenamiento.
               </p>
               <div className={s.warning}>
                 <span className={s.warningMark} aria-hidden="true">
@@ -435,8 +435,8 @@ export default function LandingPage() {
               <div className={s.coverageItem}>
                 <dt className={s.coverageTerm}>Normativa</dt>
                 <dd className={s.coverageDesc}>
-                  Leyes, decretos y normas indexadas por fragmentos, con metadatos de autoridad y
-                  vigencia cuando están disponibles.
+                  Leyes y normas indexadas por fragmentos, con metadatos de autoridad y
+                  vigencia cuando están disponibles. Decretos y sentencias: en roadmap.
                 </dd>
                 <span className={s.coverageTag}>Indexada</span>
               </div>

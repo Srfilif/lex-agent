@@ -47,7 +47,7 @@ check('checkout plus', co.status === 201 && !!co.json?.checkout_id, co.status);
 const cid = co.json.checkout_id;
 
 // 2. aprobar vía simulador y entregar webhook firmado
-const sim = await call('POST', `/billing/sandbox/checkouts/${cid}/approve`);
+const sim = await call('POST', `/billing/sandbox/checkouts/${cid}/approve`, null, at);
 check('simulador emite', sim.status === 201 && !!sim.json?.signature, sim.status);
 const raw = JSON.stringify(sim.json.payload);
 const wh1 = await call('POST', '/billing/webhooks/sandbox', raw, null, {
@@ -76,7 +76,7 @@ check('cuerpo manipulado 401', whTam.status === 401, whTam.status);
 
 // 4. decline → failed (sin tocar la suscripción viva)
 const co2 = await call('POST', '/billing/checkout', { plan: 'pro' }, at);
-const sim2 = await call('POST', `/billing/sandbox/checkouts/${co2.json.checkout_id}/decline`);
+const sim2 = await call('POST', `/billing/sandbox/checkouts/${co2.json.checkout_id}/decline`, null, at);
 const raw2 = JSON.stringify(sim2.json.payload);
 const whFail = await call('POST', '/billing/webhooks/sandbox', raw2, null, {
   'x-sandbox-signature': sim2.json.signature,

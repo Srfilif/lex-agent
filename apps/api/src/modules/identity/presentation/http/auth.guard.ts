@@ -1,9 +1,16 @@
 // Guard Bearer: verifica el access JWT y adjunta req.user {id, sessionId, role}.
-// Además exige sesión viva en DB (revocación efectiva antes de los 15 min).
+// Además exige sesión viva en DB (revocación efectiva antes de los 15 min)
+// y lee rol/estado del usuario en DB (un degradado no conserva privilegios).
 import { CanActivate, ExecutionContext, Inject, Injectable } from '@nestjs/common';
 import { ACCESS_TOKENS, AccessTokens } from '../../application/ports';
-import { mantenimiento, noAutenticado } from '../../application/errors';
-import { SESSION_REPOSITORY, SessionRepository } from '../../domain/repositories';
+import { cuentaNoDisponible, mantenimiento, noAutenticado } from '../../application/errors';
+import { touchSessionIfStale } from '../../application/session-activity';
+import {
+  SESSION_REPOSITORY,
+  SessionRepository,
+  USER_REPOSITORY,
+  UserRepository,
+} from '../../domain/repositories';
 import { UserRole } from '../../domain/user';
 import { AppConfig, CONFIG } from '../../../../shared/config';
 
@@ -26,6 +33,7 @@ export class AuthGuard implements CanActivate {
   constructor(
     @Inject(ACCESS_TOKENS) private readonly access: AccessTokens,
     @Inject(SESSION_REPOSITORY) private readonly sessions: SessionRepository,
+    @Inject(USER_REPOSITORY) private readonly users: UserRepository,
     @Inject(CONFIG) private readonly cfg: AppConfig,
   ) {}
 
@@ -47,7 +55,16 @@ export class AuthGuard implements CanActivate {
     ) {
       throw noAutenticado();
     }
-    req.user = { id: claims.sub, sessionId: claims.sid, role: claims.role, mfa: s.mfaOk };
+    // Actividad (best-effort: un fallo aquí no invalida una sesión válida).
+    try {
+      await touchSessionIfStale(this.sessions, s, now);
+    } catch {
+      // la próxima petición reintenta; /health avisa si la DB cayó
+    }
+    // Rol y estado, de DB: ni degradados ni deshabilitados conservan acceso.
+    const u = await this.users.findById(s.userId);
+    if (!u || !u.canAuthenticate()) throw cuentaNoDisponible();
+    req.user = { id: claims.sub, sessionId: claims.sid, role: u.role, mfa: s.mfaOk };
     // Mantenimiento: bloqueo total salvo admins (incluye sesiones activas).
     if (this.cfg.access.mode === 'maintenance' && req.user.role !== 'admin') {
       throw mantenimiento();

@@ -1,5 +1,15 @@
+declare global {
+  interface Window {
+    __KELSYS_ENV__?: { API_URL?: string };
+  }
+}
+
+// Runtime gana a build-time: la imagen nginx genera /env.js al arrancar.
+const RUNTIME_API_URL: string | undefined =
+  typeof window !== 'undefined' ? window.__KELSYS_ENV__?.API_URL : undefined;
+
 export const API: string =
-  (import.meta.env.VITE_API_URL as string | undefined) ?? 'http://localhost:3000';
+  RUNTIME_API_URL ?? (import.meta.env.VITE_API_URL as string | undefined) ?? 'http://localhost:3000';
 
 async function j<T>(url: string, init?: RequestInit): Promise<T> {
   const r = await fetch(url, init);
@@ -109,6 +119,8 @@ export interface CorpusSearch {
   count: number;
   ms: number;
   hits: CorpusHit[];
+  /** Presente solo si la pata vectorial falló (resultados solo-FTS). */
+  degradado?: boolean;
 }
 
 export interface Contrato {
@@ -145,7 +157,7 @@ export const api = {
   },
   contratos: (p: Record<string, string>) => {
     const q = new URLSearchParams(p).toString();
-    return j<{ contratos: Contrato[]; count: number; fecha_consulta: string; advertencia: string }>(
+    return j<{ contratos: Contrato[]; count: number; fecha_consulta: string | null; advertencia: string }>(
       `${API}/secop/contracts?${q}`,
     );
   },

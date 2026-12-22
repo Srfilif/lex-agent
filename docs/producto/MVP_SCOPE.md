@@ -1,4 +1,9 @@
-# MVP_SCOPE — Alcance del MVP de 10 días
+# MVP_SCOPE — Alcance del MVP de 10 días (documento histórico, 2026-10)
+
+> Este alcance se superó tal cual: el SaaS (multiusuario, cuotas, billing,
+> chat, proyectos) SÍ se construyó (ver ROADMAP B1–B11/F1–F7 ✅) y el corpus
+> semilla de "30–60 sentencias" NO se ingirió (ver cobertura real en
+> `/search/documentos`). Se conserva como registro de la decisión original.
 
 **Propósito:** fijar qué entra y qué no. **Principio:** un flujo completo y verificable vale más que muchos módulos.
 

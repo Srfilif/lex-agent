@@ -57,13 +57,17 @@ export default function Biblioteca(): React.ReactElement {
   const [vigencia, setVigencia] = useState('');
   const [seleccion, setSeleccion] = useState<DocCobertura | null>(null);
   const [hits, setHits] = useState<CorpusHit[] | null>(null);
+  const [busquedaDegradada, setBusquedaDegradada] = useState(false);
   const [buscando, setBuscando] = useState(false);
   const [busquedaError, setBusquedaError] = useState('');
   const [hitAbierto, setHitAbierto] = useState<CorpusHit | null>(null);
   const [metaBuscada, setMetaBuscada] = useState('');
 
+  const [intento, setIntento] = useState(0);
   useEffect(() => {
     let vivo = true;
+    setCargando(true);
+    setError('');
     api
       .cobertura()
       .then((c) => {
@@ -81,7 +85,7 @@ export default function Biblioteca(): React.ReactElement {
     return () => {
       vivo = false;
     };
-  }, []);
+  }, [intento]);
 
   const tipos = useMemo(
     () => [...new Set((cobertura?.docs ?? []).map((d) => d.tipo))].filter(Boolean).sort(),
@@ -121,6 +125,7 @@ export default function Biblioteca(): React.ReactElement {
         emisor: doc?.emisor ?? (emisor || undefined),
       });
       setHits(r.hits);
+      setBusquedaDegradada(r.degradado === true);
     } catch (e) {
       setBusquedaError((e as Error).message || 'La búsqueda no respondió.');
     } finally {
@@ -241,12 +246,19 @@ export default function Biblioteca(): React.ReactElement {
           <div className="panel-head">
             <h2>
               <Quote size={14} style={{ verticalAlign: '-2px', marginRight: 5 }} />
-              Fragmentos para «{metaBuscada}» {listaHits.length > 0 ? `(${listaHits.length})` : ''}
+              Fragmentos para «{metaBuscada}»{' '}
+              {listaHits.length > 0 && <span role="status">{`(${listaHits.length})`}</span>}
             </h2>
             <Button type="button" variant="ghost" size="sm" onClick={() => setHits(null)}>
               Volver a documentos
             </Button>
           </div>
+          {!buscando && !busquedaError && busquedaDegradada && listaHits.length > 0 && (
+            <p className="meta" role="status" style={{ padding: '0 var(--space-4)' }}>
+              Búsqueda solo textual: la parte semántica no respondió. Los resultados pueden
+              estar incompletos.
+            </p>
+          )}
           {buscando && (
             <div className="empty-state">
               <Loader2 size={20} className="spin" />
@@ -340,6 +352,9 @@ export default function Biblioteca(): React.ReactElement {
               </span>
               <strong>No se pudo cargar la biblioteca</strong>
               <p className="error">{error}</p>
+              <Button type="button" onClick={() => setIntento((i) => i + 1)}>
+                Reintentar
+              </Button>
             </div>
           )}
           {!cargando && !error && docs.length === 0 && (

@@ -6,6 +6,7 @@ export { CurrentUser } from './presentation/http/current-user.decorator';
 export { OptionalUser } from './presentation/http/optional-user.decorator';
 export { Roles, RolesGuard } from './presentation/http/roles.guard';
 export { AuthErrorFilter } from './presentation/http/auth-error.filter';
+export { metaOf, RawReq } from './presentation/http/request-meta';
 export {
   AuthError,
   credencialesInvalidas,

@@ -14,7 +14,7 @@ rotatorias, TOTP, RBAC), planes/cuotas y facturación sandbox.
   sin infraestructura y módulos por interfaz pública).
 - `test` — regresión contra DB viva (`src/tests/db-regression.ts`).
 - `test:sqlite` — e2e contra sqlite temporal (`src/tests/db-sqlite.ts`).
-- `migrate` — aplica `db/migrations/005→017` (tracking `schema_migrations`),
+- `migrate` — aplica `db/migrations/005→021` (tracking `schema_migrations`),
   o `db/sqlite/schema.sql` si `DATABASE_PROVIDER=sqlite`.
 - `seed` — usuario + admin de prueba (idempotente, rehusado en producción).
 - `ingest -- <manifiesto>` — ingiere corpus desde `data/raw/` (no commiteado).

@@ -9,6 +9,8 @@ import {
 } from '../../identity';
 import { Payment } from '../domain/payment';
 import {
+  BILLING_APPLY_REPOSITORY,
+  BillingApplyRepository,
   PAYMENT_REPOSITORY,
   PaymentRepository,
   SUBSCRIPTION_EVENT_REPOSITORY,
@@ -32,6 +34,7 @@ export class HandleWebhook {
     @Inject(WEBHOOK_REPOSITORY) private readonly webhooks: WebhookRepository,
     @Inject(SUBSCRIPTION_EVENT_REPOSITORY) private readonly subEvents: SubscriptionEventRepository,
     @Inject(SECURITY_EVENT_REPOSITORY) private readonly events: SecurityEventRepository,
+    @Inject(BILLING_APPLY_REPOSITORY) private readonly billingApply: BillingApplyRepository,
   ) {}
 
   async execute(
@@ -57,7 +60,11 @@ export class HandleWebhook {
       event.type,
       payload as Record<string, unknown>,
     );
-    if (seen === 'duplicado') return { status: 'duplicado' };
+    if (seen === 'duplicado') {
+      // Auto-sanado: si una entrega previa dejó pago succeeded sin derecho, concede ahora.
+      await this.healFromEvent(event);
+      return { status: 'duplicado' };
+    }
     try {
       const out = await this.apply(event, meta);
       await this.webhooks.markStatus(provider, event.providerEventId, 'processed');
@@ -101,23 +108,27 @@ export class HandleWebhook {
     now: Date,
     meta: RequestMeta,
   ): Promise<Record<string, unknown>> {
-    if (!pay.tryMarkSucceeded(now)) return { status: 'ignorado' }; // ya final (stale/dup)
-    await this.payments.save(pay);
-    const sub = await this.subs.grant(
-      pay.snapshot.userId,
-      pay.snapshot.planCode,
-      new Date(now.getTime() + PERIOD_DAYS * 86400 * 1000),
+    const s0 = pay.snapshot;
+    if (!pay.tryMarkSucceeded(now)) {
+      // Ya final: si quedó pagado sin derecho (crash previo), sana.
+      if (s0.status === 'succeeded') await this.healIfMissing(s0.userId, s0.planCode, event, now);
+      return { status: 'ignorado' }; // ya final (stale/dup)
+    }
+    // Pago+sub+evento en UNA transacción: o todo aplica o el pago sigue pending.
+    const sub = await this.billingApply.applySucceeded({
+      paymentId: s0.id,
+      userId: s0.userId,
+      planCode: s0.planCode,
+      until: new Date(now.getTime() + PERIOD_DAYS * 86400 * 1000),
       now,
-    );
-    const s = sub.snapshot;
-    await this.subEvents.append({
-      subscriptionId: s.id,
-      userId: s.userId,
-      type: 'pago_ok',
-      fromStatus: null,
-      toStatus: s.status,
-      meta: { payment: pay.snapshot.id, provider_event: event.providerEventId },
+      providerEventId: event.providerEventId,
     });
+    if (!sub) {
+      // Carrera: otro worker aplicó primero; verifica el derecho.
+      await this.healIfMissing(s0.userId, s0.planCode, event, now);
+      return { status: 'ignorado' };
+    }
+    const s = sub.snapshot;
     await this.events.record({
       userId: s.userId,
       type: 'billing_pago_ok',
@@ -129,6 +140,50 @@ export class HandleWebhook {
     return { status: 'ok', subscription: s.id, plan: s.planCode };
   }
 
+  /** Reintento de un evento ya visto: solo sana derechos pendientes, no reaplica. */
+  private async healFromEvent(event: ProviderEvent): Promise<void> {
+    if (event.type !== 'payment.succeeded') return;
+    const payment = await this.payments.findByProviderId(this.provider.name, event.providerPaymentId);
+    if (!payment || payment.snapshot.status !== 'succeeded') return;
+    const p = payment.snapshot;
+    await this.healIfMissing(p.userId, p.planCode, event, new Date());
+  }
+
+  /**
+   * Concede el plan pagado SOLO si no hay suscripción viva. Nunca degrada:
+   * si el usuario ya tiene derecho (o cambió de plan después), no toca nada.
+   */
+  private async healIfMissing(
+    userId: string,
+    planCode: string,
+    event: ProviderEvent,
+    now: Date,
+  ): Promise<void> {
+    if (await this.subs.findLiveByUser(userId)) return;
+    let sub;
+    try {
+      sub = await this.subs.grant(
+        userId,
+        planCode,
+        new Date(now.getTime() + PERIOD_DAYS * 86400 * 1000),
+        now,
+      );
+    } catch (e) {
+      // Carrera entre sanadores: si ya hay viva, listo; si no, el error es real.
+      if (await this.subs.findLiveByUser(userId)) return;
+      throw e;
+    }
+    const s = sub.snapshot;
+    await this.subEvents.append({
+      subscriptionId: s.id,
+      userId,
+      type: 'pago_ok',
+      fromStatus: null,
+      toStatus: s.status,
+      meta: { healed: true, provider_event: event.providerEventId },
+    });
+  }
+
   private async onFailed(
     pay: Payment,
     event: ProviderEvent,
@@ -136,24 +191,16 @@ export class HandleWebhook {
     meta: RequestMeta,
   ): Promise<Record<string, unknown>> {
     if (!pay.tryMarkFailed(now)) return { status: 'ignorado' }; // succeeded gana a failed
-    await this.payments.save(pay);
-    // Si el cobro aplicaba a una suscripción viva → mora (dunning).
-    const subId = pay.snapshot.subscriptionId;
-    if (subId) {
-      const live = await this.subs.findLiveByUser(pay.snapshot.userId);
-      if (live && live.snapshot.id === subId && live.canTransitionTo('past_due')) {
-        const from = live.moveTo('past_due', now);
-        await this.subs.save(live);
-        await this.subEvents.append({
-          subscriptionId: subId,
-          userId: pay.snapshot.userId,
-          type: 'pago_fallo',
-          fromStatus: from,
-          toStatus: 'past_due',
-          meta: { payment: pay.snapshot.id, provider_event: event.providerEventId },
-        });
-      }
-    }
+    const f0 = pay.snapshot;
+    // Pago+mora+evento en UNA transacción (o todo aplica o el pago sigue pending).
+    const fr = await this.billingApply.applyFailed({
+      paymentId: f0.id,
+      userId: f0.userId,
+      subscriptionId: f0.subscriptionId,
+      now,
+      providerEventId: event.providerEventId,
+    });
+    if (fr === 'ya') return { status: 'ignorado' };
     await this.events.record({
       userId: pay.snapshot.userId,
       type: 'billing_pago_fallo',
@@ -172,19 +219,16 @@ export class HandleWebhook {
     meta: RequestMeta,
   ): Promise<Record<string, unknown>> {
     if (!pay.tryMarkRefunded(now)) return { status: 'ignorado' };
-    await this.payments.save(pay);
-    // Acceso hasta fin de periodo (sin corte inmediato); queda auditado.
-    const live = await this.subs.findLiveByUser(pay.snapshot.userId);
-    if (live) {
-      await this.subEvents.append({
-        subscriptionId: live.snapshot.id,
-        userId: pay.snapshot.userId,
-        type: 'reembolso',
-        fromStatus: live.snapshot.status,
-        toStatus: live.snapshot.status,
-        meta: { payment: pay.snapshot.id, provider_event: event.providerEventId },
-      });
-    }
+    const r0 = pay.snapshot;
+    // Pago+auditoría en UNA transacción (acceso hasta fin de periodo, sin corte).
+    const rr = await this.billingApply.applyRefunded({
+      paymentId: r0.id,
+      userId: r0.userId,
+      subscriptionId: r0.subscriptionId,
+      now,
+      providerEventId: event.providerEventId,
+    });
+    if (rr === 'ya') return { status: 'ignorado' };
     await this.events.record({
       userId: pay.snapshot.userId,
       type: 'billing_reembolso',

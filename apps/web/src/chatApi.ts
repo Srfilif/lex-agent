@@ -1,4 +1,5 @@
-import { AuthHttpError, authFetch, authJson, getAccess, getRefresh, mensajeError } from './auth';
+import { AuthHttpError, authFetch, authJson, getAccess, mensajeError, tryRefresh } from './auth';
+import type { Informe, Investigacion } from './api';
 import { API } from './api';
 
 export interface Citation {
@@ -442,6 +443,20 @@ function safeJson(raw: string): Record<string, unknown> {
   }
 }
 
+/** Investigar autenticado (atribuye cuota e historial; invitados usan api.investigar). */
+export async function investigarAuthed(pregunta: string): Promise<Investigacion> {
+  return authJson<Investigacion>('/agent/investigate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pregunta }),
+  });
+}
+
+/** Informe autenticado (lee investigaciones propias; anónimas vía api.informe). */
+export async function informeAuthed(id: string): Promise<Informe> {
+  return authJson<Informe>(`/report/${id}`);
+}
+
 /** Streaming SSE real vía fetch + ReadableStream. Sin librerías. `model` y `projectId` opcionales. */
 export async function streamChat(
   conversationId: string | null,
@@ -472,36 +487,13 @@ export async function streamChat(
   let r = await once(getAccess());
   if (r.status === 401) {
     // refresh silencioso una vez y reintento (mismo flujo que authFetch)
-    const refresh = getRefresh();
-    if (refresh) {
-      try {
-        const rr = await fetch(`${API}/auth/refresh`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ refresh_token: refresh }),
-          signal,
-        });
-        if (rr.ok) {
-          const body = (await rr.json()) as Record<string, unknown>;
-          const a = body['access_token'];
-          const nf = body['refresh_token'];
-          if (typeof a === 'string' && typeof nf === 'string') {
-            localStorage.setItem('lex_access_token', a);
-            localStorage.setItem('lex_refresh_token', nf);
-            r = await once(a);
-          }
-        } else {
-          cb.onError(401, 'Sesión expirada. Inicia sesión de nuevo.');
-          return;
-        }
-      } catch {
-        cb.onError(401, 'Sesión expirada. Inicia sesión de nuevo.');
-        return;
-      }
-    } else {
+    const a = await tryRefresh().catch(() => null);
+    if (signal.aborted) return;
+    if (!a) {
       cb.onError(401, 'Sesión expirada. Inicia sesión de nuevo.');
       return;
     }
+    r = await once(a);
   }
 
   if (!r.ok) {

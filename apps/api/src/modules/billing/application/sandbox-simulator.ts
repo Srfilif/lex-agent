@@ -1,5 +1,6 @@
 // Simulador sandbox: emite payloads webhook firmados para un cobro pendiente.
-// Solo URL-capability (id impredicible) y solo con provider=sandbox (403 si no).
+// Solo el dueño del cobro (autenticado), solo provider=sandbox y NUNCA en
+// producción (staging corre NODE_ENV=production con provider sandbox).
 // No aplica nada: el llamador POSTea el payload a /billing/webhooks/sandbox,
 // ejercitando firma + idempotencia + máquina reales.
 import { Inject, Injectable } from '@nestjs/common';
@@ -20,16 +21,20 @@ export class SandboxSimulator {
   ) {}
 
   private guard(): void {
+    if (this.cfg.nodeEnv === 'production') {
+      throw operacionNoPermitida('simulador deshabilitado en producción');
+    }
     if (this.cfg.billing.provider !== 'sandbox') {
       throw operacionNoPermitida('simulador disponible solo con provider=sandbox');
     }
   }
 
-  async describe(providerPaymentId: string): Promise<Record<string, unknown>> {
+  async describe(providerPaymentId: string, userId: string): Promise<Record<string, unknown>> {
     this.guard();
     const p = await this.payments.findByProviderId('sandbox', providerPaymentId);
     if (!p) throw noEncontrado('cobro no encontrado');
     const s = p.snapshot;
+    if (s.userId !== userId) throw noEncontrado('cobro no encontrado');
     return {
       checkout_id: s.providerPaymentId,
       plan: s.planCode,
@@ -44,11 +49,13 @@ export class SandboxSimulator {
   async decide(
     providerPaymentId: string,
     approve: boolean,
+    userId: string,
   ): Promise<Record<string, unknown>> {
     this.guard();
     const p = await this.payments.findByProviderId('sandbox', providerPaymentId);
     if (!p) throw noEncontrado('cobro no encontrado');
     const s = p.snapshot;
+    if (s.userId !== userId) throw noEncontrado('cobro no encontrado');
     if (s.status !== 'pending') {
       throw operacionNoPermitida(`el cobro ya está ${s.status}`);
     }

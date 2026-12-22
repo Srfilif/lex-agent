@@ -1,4 +1,11 @@
-# API_SPECIFICATION — endpoints (Día 3)
+# API_SPECIFICATION — endpoints (contrato histórico Día 3, núcleo RAG)
+
+> Alcance: este documento congela el contrato día-3 del núcleo RAG
+> (`/search`, `/secop`, `/agent`, `/report`). La superficie SaaS posterior
+> (`/auth`, `/chat`, `/billing`, `/account`, `/ops`, `/admin`, TOTP, webhooks)
+> NO está aquí: ver `apps/api/README.md` y los contratos ejecutables en
+> `tests/smoke/*.mjs` + `tests/smoke/goldens.json`. No construir integraciones
+> nuevas solo con este archivo.
 
 Base: `http://localhost:3000`.
 
@@ -20,11 +27,11 @@ Recuperación híbrida sobre el corpus (ver RAG_DESIGN.md).
 | `top_k` | no | 8 (máx 20) | nº de fragmentos |
 | `tipo` | no | — | filtro: `ley`, `constitucion`, … |
 | `emisor` | no | — | filtro parcial (`Congreso`) |
-| `numero` | no | — | filtro (`80/1993`, admite `%`) |
+| `numero` | no | — | filtro exacto (`80/1993`; los comodines del usuario se escapan) |
 
 Respuesta: `{ q, count, ms, hits[] }`, cada hit con `chunk_id`, `ruta`, `texto`, `texto_contexto`, `score` (RRF k=60; 1.0 si estructurado), `metodo` (`estructurado`|`hibrido`) y `doc {titulo, numero, tipo, url}`.
 
-Ejemplos verificados (2026-10-26, 545 chunks):
+Ejemplos verificados el día 3 (corpus de ese día; cifra histórica, ver `/search/documentos` en vivo):
 - `q=principio de transparencia` → Art. 24 Ley 80 primero (híbrido).
 - `q=articulo 24 de la ley 80` → Art. 24 ×2 versiones (estructurado, 37 ms).
 - `q=derecho de peticion&tipo=constitucion` → Art. 23 CP primero (94 ms).
@@ -57,6 +64,12 @@ Verificado 2026-10-26: 5 investigaciones, 12 afirmaciones, **0 citas inventadas*
 
 Fragmento por id (`chunk_id`, `ruta`, `texto`, `texto_contexto`, `doc`). 404 si no existe o el id es inválido. Lo usa el panel de fuentes de la UI.
 
-## Web UI (día 7)
+## Web UI (histórico día 7; hoy es una SPA completa)
 
-`apps/web` (Vite + React). Investigar → informe con veredictos → clic en cita abre el fragmento; buscador SECOP con tabla y señales; descarga del informe en Markdown. API con CORS para `:4173`.
+Lo de abajo describe la página única del día 7, reemplazada por la SPA actual
+(auth, chat con streaming, biblioteca, SECOP, storage, cuenta, facturación,
+admin). Ver [apps/web/README.md](../../apps/web/README.md) y
+[docs/frontend/ARQUITECTURA.md](../frontend/ARQUITECTURA.md).
+
+> Día 7: Investigar → informe con veredictos → clic en cita abre el fragmento;
+> buscador SECOP con tabla y señales; descarga del informe en Markdown.

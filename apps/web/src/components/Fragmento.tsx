@@ -227,7 +227,7 @@ export default function Fragmento({
             )}
             <Button type="button" variant="ghost" size="sm" className="h-7 gap-1 px-2 text-xs" onClick={copiar}>
               {copiado ? <Check /> : <Copy />}
-              {copiado ? ' Copiado' : ' Copiar fragmento'}
+              {copiado ? <span role="status"> Copiado</span> : ' Copiar fragmento'}
             </Button>
           </div>
 

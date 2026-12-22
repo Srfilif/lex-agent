@@ -57,6 +57,13 @@ export interface NuevoDocumento {
    * oficial). Si se omite, queda 'vigencia_desconocida' (honesto).
    */
   vigencia?: string;
+  /** Jurisdicción del documento ('CO' nacional). Default 'CO' si se omite. */
+  jurisdiccion?: string;
+  /**
+   * Fecha en que se consultó/descargó la fuente (YYYY-MM-DD). Si se omite,
+   * queda la fecha de ingesta (aproximación, no la de la norma).
+   */
+  fecha_consulta?: string | null;
 }
 
 export interface NuevoChunk {
@@ -88,4 +95,9 @@ export interface CorpusRepository {
   findDocumentByHash(hash: string): Promise<{ id: string; titulo: string } | null>;
   /** Inserta documento + chunks en una transacción. Devuelve id y nº de chunks. */
   saveDocumentWithChunks(doc: NuevoDocumento, chunks: NuevoChunk[]): Promise<{ docId: string; chunks: number }>;
+  /**
+   * Dimensión de la columna chunks.embedding (vector(N) en pg).
+   * null cuando no aplica (sqlite guarda TEXT-JSON sin dimensión fija).
+   */
+  embeddingDims(): Promise<number | null>;
 }

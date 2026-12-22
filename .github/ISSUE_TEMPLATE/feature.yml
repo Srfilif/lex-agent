@@ -1,0 +1,22 @@
+name: Propuesta
+description: Proponer una funcionalidad o mejora
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problema
+    attributes:
+      label: ¿Qué problema resuelve?
+      description: Quién lo sufre y por qué importa (ideal con ejemplo de uso jurídico real).
+    validations:
+      required: true
+  - type: textarea
+    id: propuesta
+    attributes:
+      label: Propuesta
+      description: Comportamiento deseado, alcance y lo que queda explícitamente fuera.
+    validations:
+      required: true
+  - type: textarea
+    id: alternativas
+    attributes:
+      label: Alternativas consideradas

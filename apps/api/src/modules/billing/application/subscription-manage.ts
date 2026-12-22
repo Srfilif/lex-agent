@@ -111,6 +111,11 @@ export class ChangePlan {
     if (live.snapshot.planCode === found.plan.code) {
       throw operacionNoPermitida('ya está en ese plan');
     }
+    // free→pago va por checkout (con pago verificado por webhook); aquí solo pago→pago.
+    const current = await this.plans.findByCode(live.snapshot.planCode);
+    if (!current || !current.plan.active || current.plan.priceMinor === null) {
+      throw operacionNoPermitida('el cambio directo aplica entre planes de pago; free→pago va por checkout');
+    }
     const now = new Date();
     const from = live.snapshot;
     const sub = await this.subs.grant(

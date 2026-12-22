@@ -29,6 +29,8 @@ Copy-Item .env.example .env
 
 # 2. Levantar todo (db + redis + ollama + api + web)
 docker compose up -d --build
+#    ollama-init descarga el modelo de embeddings (OLLAMA_MODEL, default bge-m3);
+#    espera a que termine: docker compose ps ollama-init (Exit 0)
 
 # 3. Base de datos (una vez): baseline + migraciones + corpus + SECOP
 cd apps/api
@@ -38,13 +40,16 @@ npm run sync:secop -- 3000
 cd ../..
 ```
 
-Sin embeddings (Meta 404 / Ollama apagado) la ingesta guarda igual con
-`dims=0` (solo FTS, sin vectores) y el chat funciona degradado.
+Sin proveedor de embeddings la ingesta ABORTA (falla ruidosa, no deja un
+corpus silenciosamente sin vectores). Solo FTS explícito con
+`npm run ingest -- <manifiesto>.json --sin-vectores`. Los vectores deben
+coincidir con la columna (`vector(1024)` ollama/bge-m3 por defecto,
+`vector(3072)` tras la migración 018 con gemini): no mezcle proveedores.
 
 | Servicio | URL |
 |---|---|
 | Web | http://localhost:4173 |
-| Landing | http://localhost:3001 |
+| Landing | http://localhost:3001 (fuera de compose; `npm run dev:landing`) |
 | API | http://localhost:3000 (`/health`, `/ready`) |
 | Postgres | `localhost:5433` (el 5432 del host suele estar ocupado) |
 | Ollama | http://localhost:11434 |
@@ -116,12 +121,19 @@ npm run typecheck   # tsc en api + web
 npm run build       # build de api + web
 npm run test:unit   # unitarias de dominio puro (api, sin DB ni red)
 npm run test:architecture  # límites DDD/Clean del backend
+npm run test:sqlite # e2e de repositorios contra sqlite temporal
+npm run migrate     # migraciones pg (o esquema sqlite según DATABASE_PROVIDER)
+npm run seed        # usuario+admin de prueba (rehusado en producción)
 npm run audit       # npm audit en ambos workspaces
 npm run dev:api     # api en modo dev (fuera de Docker)
 npm run dev:web     # web en modo dev (puerto 5173)
 npm run dev:landing # landing Next en modo dev (puerto 3001)
 # La landing tiene dependencias propias: cd apps/landing && npm install
 # Detalle y variables: apps/landing/README.md
+cd apps/api
+npm run sync:secop -- 3000  # sincroniza caché SECOP (host con internet)
+npm run purge       # purga de retención (ver docs/operaciones/DEPLOYMENT.md)
+npm run access      # gestión de whitelist/códigos (ver ACCESS_MODES.md)
 ```
 
 Con el stack vivo: humos `node tests/smoke/smoke_*.mjs`, goldens
@@ -142,6 +154,12 @@ Detalle en [tests/README.md](tests/README.md).
 
 Nunca commitees `.env`, `backups/`, `data/` ni dumps (ver [.gitignore](.gitignore)).
 Para reportar vulnerabilidades ver [SECURITY.md](SECURITY.md).
+
+## Contribuir
+
+Lee [CONTRIBUTING.md](CONTRIBUTING.md) (setup, puertas de calidad, convenciones)
+y el [Código de conducta](CODE_OF_CONDUCT.md). Cambios y roadmap de producto:
+[CHANGELOG.md](CHANGELOG.md) y [docs/producto/ROADMAP.md](docs/producto/ROADMAP.md).
 
 ## Documentos legales
 

@@ -274,6 +274,7 @@ export default function AppShell({
               className={`rail-item${vista === 'inicio' ? ' activo' : ''}`}
               onClick={() => ir('inicio')}
               title="Inicio"
+              aria-current={vista === 'inicio' ? 'page' : undefined}
             >
               <Home size={18} />
               <span>Inicio</span>
@@ -283,6 +284,7 @@ export default function AppShell({
               className={`rail-item${vista === 'chat' ? ' activo' : ''}`}
               onClick={() => ir('chat')}
               title="Asistente jurídico"
+              aria-current={vista === 'chat' ? 'page' : undefined}
             >
               <MessageSquare size={18} />
               <span>Asistente</span>
@@ -292,6 +294,7 @@ export default function AppShell({
               className={`rail-item${vista === 'investigar' ? ' activo' : ''}`}
               onClick={() => ir('investigar')}
               title="Investigación jurídica"
+              aria-current={vista === 'investigar' ? 'page' : undefined}
             >
               <FileSearch size={18} />
               <span>Investigación</span>
@@ -305,6 +308,7 @@ export default function AppShell({
               className={`rail-item${vista === 'biblioteca' ? ' activo' : ''}`}
               onClick={() => ir('biblioteca')}
               title="Biblioteca jurídica"
+              aria-current={vista === 'biblioteca' ? 'page' : undefined}
             >
               <BookOpen size={18} />
               <span>Biblioteca</span>
@@ -314,6 +318,7 @@ export default function AppShell({
               className={`rail-item${vista === 'storage' ? ' activo' : ''}`}
               onClick={() => ir('storage')}
               title="Documentos"
+              aria-current={vista === 'storage' ? 'page' : undefined}
             >
               <FolderOpen size={18} />
               <span>Documentos</span>
@@ -327,6 +332,7 @@ export default function AppShell({
               className={`rail-item${vista === 'cuenta' ? ' activo' : ''}`}
               onClick={() => irCuenta('perfil')}
               title="Cuenta y preferencias"
+              aria-current={vista === 'cuenta' ? 'page' : undefined}
             >
               <Settings size={18} />
               <span>Configuración</span>
@@ -337,6 +343,7 @@ export default function AppShell({
                 className={`rail-item${vista === 'admin' ? ' activo' : ''}`}
                 onClick={() => ir('admin')}
                 title="Administración"
+                aria-current={vista === 'admin' ? 'page' : undefined}
               >
                 <ShieldCheck size={18} />
                 <span>Administración</span>

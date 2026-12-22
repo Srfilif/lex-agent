@@ -11,11 +11,15 @@ import {
   terminosConsulta,
 } from '../modules/corpus/domain/retrieval';
 import { evaluarSenales } from '../modules/secop/domain/signals';
+import { SearchContracts } from '../modules/secop/application/search-contracts';
 import { dictaminar } from '../modules/research/domain/verdict';
 import { balancedJson } from '../shared/json/balanced';
+import { TtlCache } from '../shared/cache/ttl-cache';
+import { UserMutex } from '../shared/mutex/user-mutex';
 import { costoTokens } from '../shared/pricing';
 import { escapeLike } from '../shared/sql';
 import { HttpExceptionFilter } from '../shared/presentation/http-exception.filter';
+import { HealthController } from '../shared/presentation/health.controller';
 import { BadRequestException } from '@nestjs/common';
 import { DomainError } from '../modules/identity/domain/errors';
 import { parseDisplayName, parseEmail, parsePassword } from '../modules/identity/domain/value-objects';
@@ -36,17 +40,22 @@ import { RedisRateLimiter } from '../modules/identity/infrastructure/crypto/redi
 import { SmtpEmailSender } from '../modules/identity/infrastructure/email/smtp-email.sender';
 import { CryptoTokenGenerator } from '../modules/identity/infrastructure/crypto/token-generator';
 import { parseCookies } from '../modules/identity/presentation/http/cookies';
+import { metaOf } from '../modules/identity/presentation/http/request-meta';
 import { TotpConfig, normalizeRecoveryCode } from '../modules/identity/domain/totp';
 import { RfcTotpService, base32Decode, base32Encode } from '../modules/identity/infrastructure/crypto/totp.service';
 import { AesGcmSecretCrypto } from '../modules/identity/infrastructure/crypto/secret-crypto';
 import { Hs256MfaTokens } from '../modules/identity/infrastructure/crypto/mfa-token.service';
 import { Roles, RolesGuard } from '../modules/identity/presentation/http/roles.guard';
 import { AuthError } from '../modules/identity/application/errors';
+import { LoginUser } from '../modules/identity/application/register-login';
+import { AuthGuard } from '../modules/identity/presentation/http/auth.guard';
+import { RefreshSession } from '../modules/identity/application/sessions';
 import { intEntitlement, modelosPermitidos } from '../modules/billing/domain/plan';
 import { Subscription } from '../modules/billing/domain/subscription';
 import { Payment } from '../modules/billing/domain/payment';
 import { nextReset, periodKey } from '../modules/billing/domain/usage';
 import { SandboxPaymentProvider } from '../modules/billing/infrastructure/payments/sandbox.provider';
+import { SandboxSimulator } from '../modules/billing/application/sandbox-simulator';
 import { DEFAULT_PREFERENCES, parsePreferences } from '../modules/account/domain/preferences';
 import { buildHistory, Conversation } from '../modules/chat/domain/conversation';
 import { formatSse } from '../modules/chat/presentation/sse/sse-writer';
@@ -56,6 +65,7 @@ import { resolveModel, SelectionResult } from '../modules/chat/domain/model-sele
 import { planCompaction, takeSummaryBatch } from '../modules/chat/domain/memory';
 import { cleanFact, renderFacts } from '../modules/account/domain/memory';
 import { parseSummaryResponse, ThreadSummarizer } from '../modules/chat/application/thread-summarizer';
+import { NumeradorGlobal, alinearCitas } from '../modules/chat/application/citations';
 import {
   ensureDisclaimer,
   esAbstencion,
@@ -131,6 +141,7 @@ eq('colapsa espacios', normalizeText('a   b'), 'a b');
 
 // retrieval
 eq('detectarRef ley', detectarRef('artículo 24 de la ley 80 de 1993'), { articulo: '24', numero: '80/1993' });
+eq('detectarRef ley sin año ancla', detectarRef('artículo 5 de la ley 80'), { articulo: '5', numero: '80/%' });
 eq('detectarRef const', detectarRef('artículo 23 de la constitución'), { articulo: '23', numero: 'CP/1991' });
 eq('detectarRef nada', detectarRef('hola mundo'), {});
 const fused = fuseRrf(['a', 'b'], ['b', 'c'], new Set(['c']), 10);
@@ -260,9 +271,12 @@ function fakeHost() {
   const out: { status?: number; body?: unknown } = {};
   return {
     out,
-    host: { switchToHttp: () => ({ getResponse: () => ({
-      status: (s: number) => ({ json: (b: unknown) => { out.status = s; out.body = b; } }),
-    }) }) } as never,
+    host: { switchToHttp: () => ({
+      getResponse: () => ({
+        status: (s: number) => ({ json: (b: unknown) => { out.status = s; out.body = b; } }),
+      }),
+      getRequest: () => ({ method: 'GET', url: '/x' }),
+    }) } as never,
   };
 }
 {
@@ -1332,6 +1346,153 @@ async function chatAgente(): Promise<void> {
     const ans2 = await agent2.run([{ role: 'user', content: 'hola' }], null, colector());
     eq('agente saludo sin disclaimer', ans2.content, 'Hola, ¿en qué te ayudo?');
   }
+  // 12. P0-3b: numeración global estable entre llamadas + alineación cita↔texto.
+  {
+    const H = (id: string, art: string) => ({
+      chunk_id: id,
+      ruta: `L > Art. ${art}`,
+      texto: `TEXTO ${art}`,
+      texto_contexto: '',
+      score: 1,
+      metodo: 'estructurado' as const,
+      doc: { titulo: 'Ley X', numero: '1/2000', tipo: 'ley', url: 'https://x' },
+    });
+    const rondas = [
+      [H('c1', '1'), H('c2', '2')],
+      [H('c2', '2'), H('c3', '3')],
+    ];
+    const registry = new ChatToolRegistry(
+      new SearchNormasTool(
+        {
+          execute: async (): Promise<{ hits: ReturnType<typeof H>[]; ms: number }> => ({
+            hits: rondas.shift() ?? [],
+            ms: 1,
+          }),
+        } as unknown as SearchDocuments,
+        { search: async (): Promise<never[]> => [] } as unknown as ProjectFiles,
+      ),
+      new SecopContractsTool({} as unknown as ConsultarContratos),
+    );
+    const gw = new FalsaGateway([
+      res('', [llamadaTool('t1', 'buscar_normas', '{"q":"a","top_k":8}')]),
+      res('', [llamadaTool('t2', 'buscar_normas', '{"q":"b","top_k":8}')]),
+      res('A [2] y B [3].'),
+    ]);
+    const agent = new ChatAgent(
+      gw as unknown as ModelGateway,
+      registry,
+      { metaModel: 'm-test' } as unknown as AppConfig,
+    );
+    const ans = await agent.run([{ role: 'user', content: 'art?' }], null, colector());
+    const toolTexts = (idx: number): string[] =>
+      (gw.bodies[idx] as Array<{ role?: string; content?: string }>)
+        .filter((m) => m.role === 'tool')
+        .map((m) => m.content ?? '');
+    const texto1 = toolTexts(1)[0] ?? '';
+    const texto2 = toolTexts(2)[1] ?? '';
+    eq('num global primera', texto1.includes('[1] L > Art. 1') && texto1.includes('[2] L > Art. 2'), true);
+    eq('num global dup estable', texto2.includes('[2] L > Art. 2') && texto2.includes('[3] L > Art. 3'), true);
+    eq('num global sin reinicio', texto2.includes('[1] L > Art. 2'), false);
+    eq(
+      'citas alineadas al texto',
+      ans.citations.map((c) => [c.n, c.chunk_id]),
+      [
+        [2, 'c2'],
+        [3, 'c3'],
+      ],
+    );
+  }
+  // 12b. P0-3b: citas no mencionadas se descartan (con huecos, sin renumerar).
+  {
+    const gw = new FalsaGateway([
+      res('', [llamadaTool('t1', 'buscar_normas', '{"q":"a","top_k":8}')]),
+      res('Solo [1].'),
+    ]);
+    const { agent } = agenteFalso(gw);
+    const ans = await agent.run([{ role: 'user', content: 'art?' }], null, colector());
+    eq(
+      'citas solo mencionadas',
+      ans.citations.map((c) => [c.n, c.chunk_id]),
+      [[1, 'c1']],
+    );
+  }
+  // 13. P0-3b: numerador, alineación, marcos y secop sin ref nula (unitario puro).
+  {
+    const h1 = { text: 't1', chunk_id: 'c1', secop_ref: null, ruta: 'r1', titulo: 'T1' };
+    const h2 = { text: 't2', chunk_id: 'c2', secop_ref: null, ruta: 'r2', titulo: 'T2' };
+    const h3 = { text: 't3', chunk_id: 'c3', secop_ref: null, ruta: 'r3', titulo: 'T3' };
+    const num = new NumeradorGlobal(8);
+    eq(
+      'num primera',
+      num.asignar([h1, h2]).map((a) => a.n),
+      [1, 2],
+    );
+    eq(
+      'num dup estable',
+      num.asignar([h2, h3]).map((a) => a.n),
+      [2, 3],
+    );
+    eq(
+      'num citas',
+      num.citas().map((c) => [c.n, c.chunk_id]),
+      [
+        [1, 'c1'],
+        [2, 'c2'],
+        [3, 'c3'],
+      ],
+    );
+    const chico = new NumeradorGlobal(2);
+    eq(
+      'num extras nulos',
+      chico.asignar([h1, h2, h3]).map((a) => a.n),
+      [1, 2, null],
+    );
+    eq('num extras fuera', chico.citas().length, 2);
+    eq(
+      'alinea mencionadas',
+      alinearCitas('ver [1] y [3].', num.citas()).map((c) => c.n),
+      [1, 3],
+    );
+    eq('alinea nada', alinearCitas('sin marcas', num.citas()), []);
+    const norms = new SearchNormasTool(
+      {} as unknown as SearchDocuments,
+      {} as unknown as ProjectFiles,
+    );
+    eq('frame numero global', norms.frameHits([{ hit: h1, n: 3 }]).includes('[3] r1'), true);
+    eq('frame extra bullet', norms.frameHits([{ hit: h1, n: null }]).includes('- r1'), true);
+    const secop = new SecopContractsTool({} as unknown as ConsultarContratos);
+    const hs = { text: 'Obra', chunk_id: null, secop_ref: 'C-9', ruta: 'SECOP C-9', titulo: 'Alc', meta: { valor: 5 } };
+    eq('frame secop', secop.frameHits([{ hit: hs, n: 1 }]).includes('[1] Alc — Obra (valor: 5) ref:C-9'), true);
+    const secopN = new SecopContractsTool({
+      contratos: async (): Promise<Record<string, unknown>> => ({
+        contratos: [
+          { id_contrato: null, nombre_entidad: 'E', objeto_del_contrato: 'O', valor_del_contrato: 1 },
+          { id_contrato: 'C-1', nombre_entidad: 'E', objeto_del_contrato: 'O', valor_del_contrato: 1 },
+        ],
+      }),
+    } as unknown as ConsultarContratos);
+    eq(
+      'secop sin ref nula',
+      (await secopN.execute({})).hits.map((h) => h.secop_ref),
+      ['C-1'],
+    );
+  }
+  // 14. P1-5: buscar_normas expone filtro de jurisdicción al modelo.
+  {
+    let gotFiltros: Record<string, unknown> | null = null;
+    const normasJ = new SearchNormasTool(
+      {
+        execute: async (_q: string, f: unknown): Promise<{ hits: never[]; ms: number }> => {
+          gotFiltros = f as Record<string, unknown>;
+          return { hits: [], ms: 1 };
+        },
+      } as unknown as SearchDocuments,
+      { search: async (): Promise<never[]> => [] } as unknown as ProjectFiles,
+    );
+    await normasJ.execute({ q: 'art 1', jurisdiccion: 'CO' }, null);
+    eq('tool jurisdiccion filtro', gotFiltros?.['jurisdiccion'], 'CO');
+    eq('tool jurisdiccion schema', JSON.stringify(normasJ.definition).includes('jurisdiccion'), true);
+  }
 }
 
 // ---- identidad: cripto (async abajo) ----
@@ -1353,10 +1514,20 @@ async function identidadCripto(): Promise<void> {
   eq('jwt alg fijado', jwt.verifyAccess(t.replace(/^[^.]+/, 'xx')), null);
 
   const lim = new MemoryRateLimiter();
-  eq('limite 1/60 primero', (await lim.consume('k', 1, 60, 1000)).allowed, true);
-  const segundo = await lim.consume('k', 1, 60, 2000);
+  eq('limite 1/60 primero', (await lim.consume('k', 1, 60, 'open', 1000)).allowed, true);
+  const segundo = await lim.consume('k', 1, 60, 'open', 2000);
   eq('limite bloquea', segundo.allowed, false);
-  eq('limite ventana expira', (await lim.consume('k', 1, 60, 62001)).allowed, true);
+  eq('limite ventana expira', (await lim.consume('k', 1, 60, 'open', 62001)).allowed, true);
+  // P1-2: LRU + barrido de vencidas al llenar (10k claves).
+  const lleno = new MemoryRateLimiter();
+  for (let i = 0; i < 10000; i++) await lleno.consume(`c${i}`, 1, 60, 'open', 1000);
+  await lleno.consume('nueva', 1, 60, 'open', 1000);
+  eq('lru evicta fría', (await lleno.consume('c0', 1, 60, 'open', 1000)).allowed, true);
+  eq('lru conserva caliente', (await lleno.consume('c9999', 1, 60, 'open', 1000)).allowed, false);
+  const barrido = new MemoryRateLimiter();
+  for (let i = 0; i < 10000; i++) await barrido.consume(`v${i}`, 1, 60, 'open', 1000);
+  eq('barrido libera', (await barrido.consume('nueva', 1, 60, 'open', 62001)).allowed, true);
+  eq('barrido purga', (await barrido.consume('v0', 1, 60, 'open', 62001)).allowed, true);
 
   // I1: RedisRateLimiter con cliente falso (ventana fija)
   const conteo = new Map<string, number>();
@@ -1381,6 +1552,117 @@ async function identidadCripto(): Promise<void> {
     ttl: async (): Promise<number> => -1,
   });
   eq('redis caído fail-open', (await roto.consume('ip', 1, 60)).allowed, true);
+  eq('redis caído fail-closed', (await roto.consume('ip', 1, 60, 'closed')).allowed, false);
+  // P1-2: login limita por cuenta además de por IP (IPs rotadas no eluden).
+  const loginU = new LoginUser(
+    { findByEmail: async () => null } as never,
+    {} as never,
+    { record: async () => undefined } as never,
+    { hash: async () => 'h' } as never,
+    {} as never,
+    new MemoryRateLimiter(),
+    {} as never,
+    {} as never,
+    {} as never,
+  );
+  let code = '';
+  for (let i = 0; i < 31; i++) {
+    try {
+      await loginU.execute({ email: 'victima@x.co', password: 'x' }, { ip: `10.8.0.${i}`, userAgent: 't' });
+    } catch (e) {
+      code = (e as AuthError).code;
+      if (code === 'limite_excedido') break;
+    }
+  }
+  eq('login limite por cuenta', code, 'limite_excedido');
+  // P1-3: guard toca actividad (1 vez/5min) y lee rol/estado de DB.
+  const t0 = Date.now();
+  const stale = AuthSession.create({
+    id: 's1', userId: 'u1', refreshHash: 'h', family: 'f',
+    expiresAt: new Date(t0 + 86400000), now: new Date(t0 - 6 * 60000),
+  });
+  let saves = 0;
+  const guard = new AuthGuard(
+    { verifyAccess: () => ({ sub: 'u1', sid: 's1', role: 'admin' }) } as never,
+    { findById: async () => stale, save: async () => { saves++; } } as never,
+    { findById: async () => ({ canAuthenticate: () => true, role: 'user' }) } as never,
+    { auth: { inactivityDays: 7 }, access: { mode: 'public' } } as never,
+  );
+  const req: { headers: Record<string, string>; user?: unknown } = { headers: { authorization: 'Bearer x' } };
+  const gctx = { switchToHttp: () => ({ getRequest: () => req }) };
+  eq('guard pasa', await guard.canActivate(gctx as never), true);
+  eq('guard rol de DB', (req.user as { role: string }).role, 'user');
+  eq('guard toca', saves, 1);
+  const fresh = AuthSession.create({
+    id: 's2', userId: 'u1', refreshHash: 'h', family: 'f',
+    expiresAt: new Date(t0 + 86400000), now: new Date(t0),
+  });
+  let saves2 = 0;
+  const guard2 = new AuthGuard(
+    { verifyAccess: () => ({ sub: 'u1', sid: 's2', role: 'user' }) } as never,
+    { findById: async () => fresh, save: async () => { saves2++; } } as never,
+    { findById: async () => ({ canAuthenticate: () => true, role: 'user' }) } as never,
+    { auth: { inactivityDays: 7 }, access: { mode: 'public' } } as never,
+  );
+  const req2: { headers: Record<string, string>; user?: unknown } = { headers: { authorization: 'Bearer x' } };
+  await guard2.canActivate({ switchToHttp: () => ({ getRequest: () => req2 }) } as never);
+  eq('guard no retoca', saves2, 0);
+  const guardOff = new AuthGuard(
+    { verifyAccess: () => ({ sub: 'u1', sid: 's2', role: 'user' }) } as never,
+    { findById: async () => fresh } as never,
+    { findById: async () => ({ canAuthenticate: () => false, role: 'user' }) } as never,
+    { auth: { inactivityDays: 7 }, access: { mode: 'public' } } as never,
+  );
+  let offCode = '';
+  try {
+    await guardOff.canActivate({ switchToHttp: () => ({ getRequest: () => req2 }) } as never);
+  } catch (e) {
+    offCode = (e as AuthError).code;
+  }
+  eq('guard deshabilitado 403', offCode, 'cuenta_no_disponible');
+  // P1-3: rotación atómica; conflicto (carrera) → reúso detectado.
+  const nuevaViva = (id: string): AuthSession =>
+    AuthSession.create({
+      id, userId: 'u9', refreshHash: 'hh', family: 'fam',
+      expiresAt: new Date(Date.now() + 86400000), now: new Date(),
+    });
+  const refresher = new RefreshSession(
+    {
+      findByRefreshHash: async () => nuevaViva('s9'),
+      rotate: async () => 'conflicto',
+      revokeFamily: async () => 2,
+    } as never,
+    { findById: async () => ({ canAuthenticate: () => true, role: 'user' }) } as never,
+    { record: async () => undefined } as never,
+    { sha256hex: (s: string) => `h:${s}`, randomToken: () => 'nt', uuid: () => 'nu' } as never,
+    {} as never,
+    new MemoryRateLimiter(),
+    { auth: { inactivityDays: 7, accessTtlMin: 15 } } as never,
+    { checkSession: async () => undefined } as never,
+  );
+  let rcode = '';
+  try {
+    await refresher.execute('tok', { ip: '1.1.1.1', userAgent: 't' });
+  } catch (e) {
+    rcode = (e as AuthError).code;
+  }
+  eq('refresh conflicto → reuso', rcode, 'reuso_detectado');
+  const refresherOk = new RefreshSession(
+    {
+      findByRefreshHash: async () => nuevaViva('s10'),
+      rotate: async () => 'ok',
+      revokeFamily: async () => 0,
+    } as never,
+    { findById: async () => ({ canAuthenticate: () => true, role: 'user' }) } as never,
+    { record: async () => undefined } as never,
+    { sha256hex: (s: string) => `h:${s}`, randomToken: () => 'nt', uuid: () => 'nu' } as never,
+    { issueAccess: () => 'at' } as never,
+    new MemoryRateLimiter(),
+    { auth: { inactivityDays: 7, accessTtlMin: 15 } } as never,
+    { checkSession: async () => undefined } as never,
+  );
+  const rok = await refresherOk.execute('tok', { ip: '1.1.1.2', userAgent: 't' });
+  eq('refresh ok rota', [rok['access_token'], typeof rok['refresh_token']], ['at', 'string']);
 
   // I1: SmtpEmailSender compone bien (streamTransport: sin red)
   const { createTransport } = await import('nodemailer');
@@ -1399,6 +1681,13 @@ async function identidadCripto(): Promise<void> {
   eq('token 32B base64url', gen.randomToken().length, 43);
   eq('sha256 hex', gen.sha256hex('a').length, 64);
   eq('cookies parse', parseCookies('a=1; lex_refresh=abc; b=2'), { a: '1', lex_refresh: 'abc', b: '2' });
+  // P0-5a: la IP es el par socket (req.ip); X-Forwarded-For se ignora (falsificable).
+  eq(
+    'meta ignora XFF falsificado',
+    metaOf({ headers: { 'x-forwarded-for': '9.9.9.9, 8.8.8.8', 'user-agent': 't' }, ip: '1.2.3.4' }),
+    { ip: '1.2.3.4', userAgent: 't' },
+  );
+  eq('meta sin ip', metaOf({ headers: {} }), { ip: null, userAgent: null });
 
   // TOTP: vectores RFC 6238 (SHA1, secreto ASCII, 6 dígitos = últimos 6 del vector de 8)
   eq('base32 vector', base32Encode(Buffer.from('12345678901234567890')), 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ');
@@ -1872,50 +2161,86 @@ async function corpusD(): Promise<void> {
     eq('D degrade no lanza', err, '');
     eq('D degrade hits FTS', got, [1, 'c1', 'hibrido']);
   }
-  // Ingesta sin embeddings → guarda con embedding null (solo FTS), dims 0.
+  // P0-4: ingesta sin embeddings FALLA ruidosa (no guarda FTS silencioso);
+  // degradado solo explícito + guarda de dimensiones vs la columna.
   {
     const { IngestDocument } = await import('../modules/corpus/application/ingest-document');
+    const metaDoc = {
+      titulo: 't',
+      emisor: 'e',
+      tipo: 'ley',
+      fecha: null,
+      numero: '1',
+      tema: 't',
+      autoridad: 'vinculante',
+      url_original: 'https://x',
+    };
+    const chunkU = [{ ruta: 'r', offset_inicio: 0, offset_fin: 1, texto: 't', texto_contexto: 'c' }];
+    const cae = {
+      embed: async (): Promise<never> => {
+        throw new Error('Meta embeddings 404:');
+      },
+    };
     let guardados: Array<{ embedding: unknown }> = [];
-    const repoIng = {
+    const repoBase = {
       findDocumentByHash: async () => null,
       saveDocumentWithChunks: async (_d: unknown, chunks: Array<{ embedding: unknown }>) => {
         guardados = chunks;
         return { docId: 'd1', chunks: chunks.length };
       },
     };
-    const ing = new IngestDocument(repoIng as never, {
-      embed: async (): Promise<never> => {
-        throw new Error('Meta embeddings 404:');
-      },
-    } as never);
+    const ing = new IngestDocument(repoBase as never, cae as never);
     let err = '';
-    let dims = -1;
     try {
-      const r = await ing.execute({
-        meta: {
-          titulo: 't',
-          emisor: 'e',
-          tipo: 'ley',
-          fecha: null,
-          numero: '1',
-          tema: 't',
-          autoridad: 'vinculante',
-          url_original: 'https://x',
-        },
-        hash: 'h',
-        chunks: [{ ruta: 'r', offset_inicio: 0, offset_fin: 1, texto: 't', texto_contexto: 'c' }],
-      });
-      if (!r.duplicado) dims = r.dims;
+      await ing.execute({ meta: metaDoc, hash: 'h', chunks: chunkU });
     } catch (e) {
       err = (e as Error).message;
     }
-    eq('D ingesta degrade no lanza', err, '');
-    eq('D ingesta dims 0', dims, 0);
+    eq('D ingesta sin embeddings falla', err.includes('abortada'), true);
+    eq('D ingesta fallida no guarda', guardados.length, 0);
+    const ingDeg = new IngestDocument(repoBase as never, cae as never);
+    const rDeg = await ingDeg.execute({ meta: metaDoc, hash: 'h2', chunks: chunkU, permitirSinVectores: true });
+    eq('D ingesta degradada explícita dims', rDeg.duplicado ? -1 : rDeg.dims, 0);
     eq(
-      'D ingesta embedding null',
+      'D ingesta degradada embedding null',
       guardados.map((c) => c.embedding),
       [null],
     );
+    // Guarda de dimensiones: vectores 2 vs columna 3072 → aborta sin guardar.
+    guardados = [];
+    const repo3072 = { ...repoBase, embeddingDims: async () => 3072 };
+    const ing1024 = new IngestDocument(repo3072 as never, { embed: async () => [[0.1, 0.2]] } as never);
+    let dimsErr = '';
+    try {
+      await ing1024.execute({ meta: metaDoc, hash: 'h3', chunks: chunkU });
+    } catch (e) {
+      dimsErr = (e as Error).message;
+    }
+    eq('D ingesta dims mismatch', dimsErr.includes('3072') && guardados.length === 0, true);
+    // Dimensiones coincidentes → guarda.
+    const repo2 = { ...repoBase, embeddingDims: async () => 2 };
+    const ing2 = new IngestDocument(repo2 as never, { embed: async () => [[0.1, 0.2]] } as never);
+    const r2 = await ing2.execute({ meta: metaDoc, hash: 'h4', chunks: chunkU });
+    eq('D ingesta dims ok', [r2.duplicado ? -1 : r2.dims, guardados.length], [2, 1]);
+  }
+  // Crítica: /search avisa cuando la pata vectorial murió (FTS solo).
+  {
+    const fila = (id: string): Record<string, unknown> => ({
+      chunk_id: id, ruta: 'r', texto: 't', texto_contexto: '', titulo: 'T',
+      numero: '1', tipo: 'ley', url_original: '', vigencia: 'vigencia_desconocida',
+      autoridad: 'vinculante', fecha_consulta: null,
+    });
+    const repoBus = {
+      structuredByArticle: async (): Promise<never[]> => [],
+      ftsRanked: async (): Promise<string[]> => ['c1'],
+      vectorRanked: async (): Promise<string[]> => ['c1'],
+      chunksByIds: async (ids: string[]): Promise<Record<string, unknown>[]> => ids.map(fila),
+    };
+    const caido = { embed: async (): Promise<never> => { throw new Error('down'); } };
+    const svcDeg = new SearchDocuments(repoBus as never, caido as never);
+    eq('search degradado flag', (await svcDeg.execute('palabras sin ref', {})).degradado, true);
+    const svcOk = new SearchDocuments(repoBus as never, { embed: async () => [[0.1]] } as never);
+    eq('search sano sin flag', 'degradado' in await svcOk.execute('palabras sin ref', {}), false);
   }
 }
 
@@ -2005,12 +2330,137 @@ async function dialecto(): Promise<void> {
   eq('dbError conserva mensaje pg', describeDbError(new Error('connect ECONNREFUSED 127.0.0.1:5433')).includes('ECONNREFUSED'), true);
 }
 
+async function readySalud(): Promise<void> {
+  // P1-1: /ready exige set completo en pg y acepta sqlite_schema en sqlite.
+  const ctl = (nombres: string[]): HealthController =>
+    new HealthController(
+      {
+        ping: async () => 'ahora',
+        raw: { query: async () => ({ rows: nombres.map((name) => ({ name })), rowCount: nombres.length }) },
+      } as never,
+      {} as never,
+    );
+  eq('ready sqlite ok', (await ctl(['sqlite_schema']).ready()).status, 'ready');
+  const full = Array.from({ length: 17 }, (_, i) => `0${i + 5}`);
+  eq('ready pg full ok', (await ctl(full).ready()).migrations, 17);
+  let code = 0;
+  try {
+    await ctl(['005_x', '006_y']).ready();
+  } catch (e) {
+    code = (e as { status?: number }).status ?? 0;
+  }
+  eq('ready pg parcial 503', code, 503);
+}
+
+async function secopSync(): Promise<void> {
+  // P1-1: sin sincronizar, fecha null + modo honesto (no "ahora" inventado).
+  const svc = new SearchContracts({
+    search: async () => ({ contratos: [], syncedAt: null }),
+  } as never);
+  const r = await svc.contratos({});
+  eq('secop sin sync fecha null', r.fecha_consulta, null);
+  eq('secop sin sync modo', r.modo.startsWith('sin sincronizar'), true);
+  const svc2 = new SearchContracts({
+    search: async () => ({ contratos: [], syncedAt: '2026-01-02T03:04:05.000Z' }),
+  } as never);
+  eq('secop sync fecha iso', (await svc2.contratos({})).fecha_consulta, '2026-01-02T03:04:05.000Z');
+}
+
+async function billingSimulador(): Promise<void> {
+  // P0-5b: simulador con dueño + bloqueado en producción.
+  const pago = (userId: string, status = 'pending') => ({
+    snapshot: { providerPaymentId: 'pp1', userId, planCode: 'plus', amountMinor: 29900, currency: 'COP', status },
+  });
+  const payments = { findByProviderId: async () => pago('u1') };
+  const provider = {
+    buildEvent: (type: string, args: Record<string, unknown>) => ({ payload: { ...args, type }, signature: 'sig' }),
+  };
+  const cfg = (nodeEnv: string, prov: string) => ({ nodeEnv, billing: { provider: prov } });
+  const simOk = new SandboxSimulator(payments as never, provider as never, cfg('development', 'sandbox') as never);
+  eq('sim dueño describe', (await simOk.describe('pp1', 'u1')).plan, 'plus');
+  eq('sim dueño decide', (await simOk.decide('pp1', true, 'u1')).signature, 'sig');
+  let ajeno = '';
+  try {
+    await simOk.describe('pp1', 'u2');
+  } catch (e) {
+    ajeno = (e as AuthError).code;
+  }
+  eq('sim ajeno 404', ajeno, 'no_encontrado');
+  const simProd = new SandboxSimulator(payments as never, provider as never, cfg('production', 'sandbox') as never);
+  let prod = '';
+  try {
+    await simProd.describe('pp1', 'u1');
+  } catch (e) {
+    prod = (e as AuthError).code;
+  }
+  eq('sim prod bloqueado', prod, 'operacion_no_permitida');
+  const simNoSb = new SandboxSimulator(payments as never, provider as never, cfg('development', 'wompi') as never);
+  let nosb = '';
+  try {
+    await simNoSb.decide('pp1', true, 'u1');
+  } catch (e) {
+    nosb = (e as AuthError).code;
+  }
+  eq('sim no-sandbox bloqueado', nosb, 'operacion_no_permitida');
+}
+
+async function userMutex(): Promise<void> {
+  // P1-8: serializa por clave (cuota de chat), libera tras error.
+  const m = new UserMutex();
+  const orden: string[] = [];
+  const tarea = (id: string): Promise<void> =>
+    m.run('u', async () => {
+      orden.push(`s${id}`);
+      await new Promise((r) => setTimeout(r, 10));
+      orden.push(`e${id}`);
+    });
+  await Promise.all([tarea('1'), tarea('2'), tarea('3')]);
+  eq('mutex serializa', orden, ['s1', 'e1', 's2', 'e2', 's3', 'e3']);
+  try {
+    await m.run('u', async (): Promise<void> => {
+      throw new Error('x');
+    });
+  } catch {
+    // esperado
+  }
+  eq('mutex libera tras error', await m.run('u', async () => 'ok'), 'ok');
+  eq(
+    'mutex claves aparte',
+    await Promise.all([m.run('a', async () => 1), m.run('b', async () => 2)]),
+    [1, 2],
+  );
+}
+
+function ttlCache(): void {
+  let t = 1000;
+  const c = new TtlCache<string>(2, 100, () => t);
+  eq('ttl miss', c.get('a'), null);
+  c.set('a', 'va');
+  eq('ttl hit', c.get('a'), 'va');
+  t += 99;
+  eq('ttl vigente', c.get('a'), 'va');
+  t += 1;
+  eq('ttl vencido', c.get('a'), null);
+  eq('ttl purga', c.size, 0);
+  c.set('a', 'va');
+  c.set('b', 'vb');
+  c.set('c', 'vc'); // cap 2 → evicta 'a' (FIFO)
+  eq('ttl cap evict', [c.get('a'), c.get('b'), c.get('c')], [null, 'vb', 'vc']);
+  c.set('b', 'vb2'); // re-set no evicta
+  eq('ttl reset', [c.get('b'), c.size], ['vb2', 2]);
+}
+
 identidadCripto()
   .then(() => chatAgente())
   .then(() => chatMemoria())
   .then(() => corpusD())
   .then(() => projectFilesDegrade())
   .then(() => dialecto())
+  .then(() => userMutex())
+  .then(() => readySalud())
+  .then(() => ttlCache())
+  .then(() => secopSync())
+  .then(() => billingSimulador())
   .then(() => {
   if (fails) {
     console.log(`${fails} unitaria(s) rota(s)`);

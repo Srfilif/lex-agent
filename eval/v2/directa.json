@@ -1,0 +1,12 @@
+[
+  {"id": "D01", "pregunta": "¿Qué dice el artículo 24 de la Ley 80 de 1993 sobre transparencia?", "expected": {"numero": "80/1993", "articulo": "24"}},
+  {"id": "D02", "pregunta": "¿Qué dice el artículo 11 de la Constitución sobre el derecho a la vida?", "expected": {"numero": "CP/1991", "articulo": "11"}},
+  {"id": "D03", "pregunta": "¿Qué dice el artículo 23 de la Constitución sobre el derecho de petición?", "expected": {"numero": "CP/1991", "articulo": "23"}},
+  {"id": "D04", "pregunta": "¿Qué es la selección objetiva según el artículo 5 de la Ley 1150 de 2007?", "expected": {"numero": "1150/2007", "articulo": "5"}},
+  {"id": "D05", "pregunta": "¿Cuáles son las modalidades de selección según el artículo 2 de la Ley 1150 de 2007?", "expected": {"numero": "1150/2007", "articulo": "2"}},
+  {"id": "D06", "pregunta": "¿Qué deroga el artículo 32 de la Ley 1150 de 2007?", "expected": {"numero": "1150/2007", "articulo": "32"}},
+  {"id": "D07", "pregunta": "¿Cuál es el objeto de la Ley 80 de 1993 según su artículo 1?", "expected": {"numero": "80/1993", "articulo": "1"}},
+  {"id": "D08", "pregunta": "¿Qué derechos y deberes tienen las entidades estatales según el artículo 4 de la Ley 80 de 1993?", "expected": {"numero": "80/1993", "articulo": "4"}},
+  {"id": "D09", "pregunta": "¿Cómo se estructuran los procedimientos de selección según el artículo 30 de la Ley 80 de 1993?", "expected": {"numero": "80/1993", "articulo": "30"}},
+  {"id": "D10", "pregunta": "¿Cuáles son los principios generales de la actividad contractual según el artículo 13 de la Ley 1150 de 2007?", "expected": {"numero": "1150/2007", "articulo": "13"}}
+]

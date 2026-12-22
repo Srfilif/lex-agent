@@ -1488,6 +1488,30 @@ label {
   flex-direction: column;
   overflow: hidden;
   background: var(--bg);
+  position: relative;
+}
+
+.bajar-wrap {
+  position: sticky;
+  bottom: 12px;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 5;
+}
+
+.bajar-pill {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 6px 14px;
+  font-size: var(--text-xs);
+  box-shadow: var(--shadow-3);
+  cursor: pointer;
 }
 
 .chat-scroll {
@@ -2139,6 +2163,11 @@ label {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+
+/* Solo existe visualmente cuando el panel es overlay (ver medias abajo). */
+.sources-backdrop {
+  display: none;
 }
 .sources-head {
   display: flex;
@@ -3254,6 +3283,17 @@ footer p {
     transform: translateX(0);
     transition: transform var(--motion);
   }
+  .sources-backdrop {
+    display: block;
+    position: fixed;
+    inset: var(--topbar-h) 0 0 0;
+    z-index: 79;
+    background: rgba(8, 11, 15, 0.4);
+    border: none;
+    border-radius: 0;
+    padding: 0;
+    cursor: default;
+  }
   .chat-shell.no-sources .chat-side {
     display: none;
   }
@@ -3518,6 +3558,10 @@ footer p {
     border-radius: var(--radius-xl) var(--radius-xl) 0 0;
     z-index: 95;
     box-shadow: var(--shadow-3);
+  }
+  .sources-backdrop {
+    inset: 0;
+    z-index: 94;
   }
   .burbuja.user {
     max-width: 92%;

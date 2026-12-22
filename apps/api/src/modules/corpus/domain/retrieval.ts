@@ -160,7 +160,7 @@ export function detectarRef(q: string): ReferenciaNorma {
   const art = q.match(/art[íi]culo\s+(\d+)/i);
   if (art) out.articulo = art[1];
   const ley = q.match(/ley\s+(\d+)(?:\s+de\s+(\d{4}))?/i);
-  if (ley) out.numero = ley[2] ? `${ley[1]}/${ley[2]}` : `${ley[1]}%`;
+  if (ley) out.numero = ley[2] ? `${ley[1]}/${ley[2]}` : `${ley[1]}/%`;
   else if (/constituci[óo]n/i.test(q)) out.numero = 'CP/1991';
   return out;
 }

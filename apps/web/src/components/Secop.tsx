@@ -30,7 +30,11 @@ export default function Secop() {
       for (const [k, v] of Object.entries(f)) if (v.trim()) p[k] = v.trim();
       const r = await api.contratos(p);
       setRows(r.contratos);
-      setMeta(`${r.count} contratos · consulta ${new Date(r.fecha_consulta).toLocaleString('es-CO')}`);
+      setMeta(
+        r.fecha_consulta
+          ? `${r.count} contratos · consulta ${new Date(r.fecha_consulta).toLocaleString('es-CO')}`
+          : `${r.count} contratos · sin sincronizar`,
+      );
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -42,12 +46,12 @@ export default function Secop() {
     <section>
       <h2>Contratos SECOP II</h2>
       <form className="secop-form" onSubmit={buscar}>
-        <Input placeholder="Entidad" value={f.entidad} onChange={set('entidad')} />
-        <Input placeholder="Proveedor" value={f.proveedor} onChange={set('proveedor')} />
-        <Input placeholder="Objeto" value={f.objeto} onChange={set('objeto')} />
-        <Input placeholder="Valor mín (COP)" inputMode="numeric" value={f.valor_min} onChange={set('valor_min')} />
-        <Input placeholder="Modalidad" value={f.modalidad} onChange={set('modalidad')} />
-        <Input placeholder="Año" inputMode="numeric" value={f.anio} onChange={set('anio')} />
+        <Input placeholder="Entidad" aria-label="Entidad" value={f.entidad} onChange={set('entidad')} />
+        <Input placeholder="Proveedor" aria-label="Proveedor" value={f.proveedor} onChange={set('proveedor')} />
+        <Input placeholder="Objeto" aria-label="Objeto del contrato" value={f.objeto} onChange={set('objeto')} />
+        <Input placeholder="Valor mín (COP)" aria-label="Valor mínimo en pesos" inputMode="numeric" value={f.valor_min} onChange={set('valor_min')} />
+        <Input placeholder="Modalidad" aria-label="Modalidad de contratación" value={f.modalidad} onChange={set('modalidad')} />
+        <Input placeholder="Año" aria-label="Año de firma" inputMode="numeric" value={f.anio} onChange={set('anio')} />
         <Button type="submit" disabled={loading}>{loading ? 'Buscando…' : 'Buscar'}</Button>
       </form>
       {error && (

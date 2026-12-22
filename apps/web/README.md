@@ -39,7 +39,9 @@ tokens del sistema visual existente como fuente de verdad; los iconos son de
 El detalle de arquitectura, tokens, responsive, accesibilidad y pendientes
 está en [docs/frontend/ARQUITECTURA.md](../../docs/frontend/ARQUITECTURA.md).
 
-Nota: el `Dockerfile` sirve con `vite preview`, que aplica fallback SPA a
-`index.html` (necesario para abrir `/login` o `/chat` directamente). En
-producción, el servidor estático debe configurar la misma reescritura hacia
-`index.html`.
+El `Dockerfile` es multi-etapa: compila con Vite y sirve `dist/` con nginx
+(como usuario `nginx`, puerto 8080) con fallback SPA a `index.html`
+(necesario para abrir `/login` o `/chat` directamente) y cabeceras de
+seguridad. El origen del API se inyecta en arranque vía `API_URL`
+(`docker-entrypoint.sh` genera `/env.js`); sin rebuild por entorno.
+`npm run preview` sigue disponible solo para vista previa local.

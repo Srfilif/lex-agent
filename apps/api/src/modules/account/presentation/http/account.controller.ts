@@ -18,7 +18,9 @@ import {
   AuthGuard,
   AuthUser,
   CurrentUser,
+  RawReq,
   RequestMeta,
+  metaOf,
 } from '../../../identity';
 import {
   ConfirmAccountDelete,
@@ -33,22 +35,6 @@ import {
   RequestEmailChange,
   UpdateProfile,
 } from '../../application/profile';
-
-interface RawReq {
-  headers: Record<string, string | string[] | undefined>;
-  ip?: string;
-}
-
-function metaOf(req: RawReq): RequestMeta {
-  const h = (k: string): string | null => {
-    const v = req.headers[k];
-    if (Array.isArray(v)) return v[0] ?? null;
-    return v ?? null;
-  };
-  const xff = h('x-forwarded-for');
-  const ip = (xff?.split(',')[0]?.trim() || req.ip || null) as string | null;
-  return { ip, userAgent: h('user-agent') };
-}
 
 import {
   ConsentsDto,

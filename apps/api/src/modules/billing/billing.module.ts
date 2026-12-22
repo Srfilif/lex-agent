@@ -4,6 +4,7 @@ import { SharedModule } from '../../shared/shared.module';
 import { AppConfig, CONFIG } from '../../shared/config';
 import { IdentityModule } from '../identity';
 import {
+  BILLING_APPLY_REPOSITORY,
   PAYMENT_REPOSITORY,
   PLAN_REPOSITORY,
   SUBSCRIPTION_EVENT_REPOSITORY,
@@ -27,6 +28,7 @@ import {
   ResumeSubscription,
 } from './application/subscription-manage';
 import {
+  PgBillingApplyRepository,
   PgPaymentRepository,
   PgPlanRepository,
   PgSubscriptionEventRepository,
@@ -50,6 +52,7 @@ import { WebhooksController } from './presentation/http/webhooks.controller';
     { provide: PAYMENT_REPOSITORY, useClass: PgPaymentRepository },
     { provide: WEBHOOK_REPOSITORY, useClass: PgWebhookRepository },
     { provide: SUBSCRIPTION_EVENT_REPOSITORY, useClass: PgSubscriptionEventRepository },
+    { provide: BILLING_APPLY_REPOSITORY, useClass: PgBillingApplyRepository },
     {
       provide: PAYMENT_PROVIDER,
       inject: [CONFIG],

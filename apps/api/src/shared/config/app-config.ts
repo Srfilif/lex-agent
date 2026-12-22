@@ -51,6 +51,13 @@ export interface AppConfig {
   corsOrigins: string[];
   /** I2: /agent/investigate anónimo (legado). Default: false en producción. */
   allowAnonInvestigate: boolean;
+  /**
+   * Saltos de proxy de confianza (`TRUST_PROXY_HOPS`, default 0 = ninguno).
+   * 0: req.ip es el par socket (X-Forwarded-For se ignora: falsificable).
+   * 1+: Express deriva req.ip de XFF (solo tras proxy propio que lo añade,
+   * p. ej. Caddy delante). Sin proxy real, >0 reabre la falsificación.
+   */
+  trustProxyHops: number;
   /** I1: rate-limit distribuido. Vacío = memoria (una réplica). */
   redisUrl: string;
   /** I1: SMTP (nodemailer). Vacío = LogEmailSender (dev). Prod lo exige. */
@@ -116,6 +123,15 @@ function port(v: string | undefined): number {
   const n = Number(v ?? 3000);
   if (!Number.isInteger(n) || n < 1 || n > 65535) {
     throw new Error(`Config inválida: PORT debe ser 1-65535, recibido: ${v}`);
+  }
+  return n;
+}
+
+function trustProxyHops(v: string | undefined): number {
+  if (v === undefined || v.trim() === '') return 0;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 0 || n > 5) {
+    throw new Error(`Config inválida: TRUST_PROXY_HOPS debe ser 0-5, recibido: ${v}`);
   }
   return n;
 }
@@ -310,6 +326,7 @@ export function loadAppConfig(fromDir: string = __dirname): AppConfig {
     nodeEnv,
     corsOrigins,
     allowAnonInvestigate: boolEnv(e.ALLOW_ANON_INVESTIGATE, nodeEnv !== 'production'),
+    trustProxyHops: trustProxyHops(e.TRUST_PROXY_HOPS),
     redisUrl: str(e.REDIS_URL, ''),
     smtpUrl,
     smtpFrom: str(e.SMTP_FROM, 'Kelsyx <no-reply@lex.local>'),

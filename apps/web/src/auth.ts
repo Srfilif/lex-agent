@@ -1,47 +1,47 @@
 import { API } from './api';
 
-const ACCESS_KEY = 'lex_access_token';
-const REFRESH_KEY = 'lex_refresh_token';
 const EMAIL_KEY = 'lex_user_email';
+// Claves legacy (versiones que guardaban tokens en disco): se purgan siempre.
+const LEGACY_KEYS = ['lex_access_token', 'lex_refresh_token'];
 
-export function getAccess(): string | null {
-  return localStorage.getItem(ACCESS_KEY);
+// Access token SOLO en memoria: nunca toca localStorage, así un XSS no lo
+// roba de disco. Refresh: jamás toca JS — vive en la cookie httpOnly
+// lex_refresh (la fija/rota el servidor; SameSite=Lax la protege de CSRF).
+// El JSON del login sigue trayendo refresh_token para clientes programáticos;
+// la web lo ignora a propósito.
+let accessMemory: string | null = null;
+
+function purgeLegacy(): void {
+  for (const k of LEGACY_KEYS) localStorage.removeItem(k);
 }
 
-export function getRefresh(): string | null {
-  return localStorage.getItem(REFRESH_KEY);
+export function getAccess(): string | null {
+  return accessMemory;
 }
 
 export function getEmail(): string | null {
   return localStorage.getItem(EMAIL_KEY);
 }
 
-export function saveSession(access: string, refresh: string, email: string): void {
-  localStorage.setItem(ACCESS_KEY, access);
-  localStorage.setItem(REFRESH_KEY, refresh);
+export function saveSession(access: string, email: string): void {
+  accessMemory = access;
   localStorage.setItem(EMAIL_KEY, email);
+  purgeLegacy();
 }
 
 export function clearSession(): void {
-  localStorage.removeItem(ACCESS_KEY);
-  localStorage.removeItem(REFRESH_KEY);
+  accessMemory = null;
   localStorage.removeItem(EMAIL_KEY);
+  purgeLegacy();
 }
 
 export function isLoggedIn(): boolean {
-  return getAccess() !== null;
+  return accessMemory !== null;
 }
 
-interface LoginOk {
-  access_token: string;
-  refresh_token: string;
-}
-
-function pickTokens(body: Record<string, unknown>): LoginOk | null {
+function pickAccess(body: Record<string, unknown>): string | null {
   const a = body['access_token'];
-  const r = body['refresh_token'];
-  if (typeof a === 'string' && typeof r === 'string') return { access_token: a, refresh_token: r };
-  return null;
+  return typeof a === 'string' ? a : null;
 }
 
 async function readError(r: Response): Promise<{ status: number; message: string }> {
@@ -59,6 +59,7 @@ async function readError(r: Response): Promise<{ status: number; message: string
 export async function login(email: string, password: string): Promise<void> {
   const r = await fetch(`${API}/auth/login`, {
     method: 'POST',
+    credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email, password, device_label: 'web' }),
   });
@@ -67,9 +68,9 @@ export async function login(email: string, password: string): Promise<void> {
     throw new AuthHttpError(e.status, e.message);
   }
   const body = (await r.json()) as Record<string, unknown>;
-  const t = pickTokens(body);
-  if (!t) throw new Error('Respuesta de login sin tokens.');
-  saveSession(t.access_token, t.refresh_token, email);
+  const a = pickAccess(body);
+  if (!a) throw new Error('Respuesta de login sin tokens.');
+  saveSession(a, email);
 }
 
 export interface AccessModeState {
@@ -140,6 +141,7 @@ export type LoginResultado =
 export async function loginConMfa(email: string, password: string): Promise<LoginResultado> {
   const r = await fetch(`${API}/auth/login`, {
     method: 'POST',
+    credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email, password, device_label: 'web' }),
   });
@@ -152,9 +154,9 @@ export async function loginConMfa(email: string, password: string): Promise<Logi
     const exp = body['expires_in'];
     return { mfa: true, mfaToken: body['mfa_token'] as string, expiraEn: typeof exp === 'number' ? exp : 0 };
   }
-  const t = pickTokens(body);
-  if (!t) throw new Error('Respuesta de login sin tokens.');
-  saveSession(t.access_token, t.refresh_token, email);
+  const a = pickAccess(body);
+  if (!a) throw new Error('Respuesta de login sin tokens.');
+  saveSession(a, email);
   return { mfa: false };
 }
 
@@ -162,6 +164,7 @@ export async function loginConMfa(email: string, password: string): Promise<Logi
 export async function verificarMfa(mfaToken: string, code: string, email: string): Promise<void> {
   const r = await fetch(`${API}/auth/mfa/verify`, {
     method: 'POST',
+    credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ mfa_token: mfaToken, code, device_label: 'web' }),
   });
@@ -170,9 +173,9 @@ export async function verificarMfa(mfaToken: string, code: string, email: string
     throw new AuthHttpError(e.status, e.message);
   }
   const body = (await r.json()) as Record<string, unknown>;
-  const t = pickTokens(body);
-  if (!t) throw new Error('Respuesta MFA sin tokens.');
-  saveSession(t.access_token, t.refresh_token, email);
+  const a = pickAccess(body);
+  if (!a) throw new Error('Respuesta MFA sin tokens.');
+  saveSession(a, email);
 }
 
 export async function solicitarReset(email: string): Promise<string> {
@@ -213,12 +216,13 @@ export async function cambiarPassword(actual: string, nueva: string): Promise<st
 }
 
 export async function logout(): Promise<void> {
-  const refresh = getRefresh();
   try {
+    // La cookie identifica la sesión; el servidor la revoca y la limpia.
     await fetch(`${API}/auth/logout`, {
       method: 'POST',
+      credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(refresh ? { refresh_token: refresh } : {}),
+      body: JSON.stringify({}),
     });
   } catch {
     // salir local aunque falle la red
@@ -227,24 +231,32 @@ export async function logout(): Promise<void> {
 }
 
 async function doRefresh(): Promise<boolean> {
-  const refresh = getRefresh();
-  if (!refresh) return false;
   try {
     const r = await fetch(`${API}/auth/refresh`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ refresh_token: refresh }),
+      credentials: 'include',
     });
     if (!r.ok) return false;
     const body = (await r.json()) as Record<string, unknown>;
-    const t = pickTokens(body);
-    if (!t) return false;
-    localStorage.setItem(ACCESS_KEY, t.access_token);
-    localStorage.setItem(REFRESH_KEY, t.refresh_token);
+    const a = pickAccess(body);
+    if (!a) return false;
+    accessMemory = a;
     return true;
   } catch {
     return false;
   }
+}
+
+/** Restaura sesión al arrancar (cookie→access). true si quedó válida. */
+export async function restoreSession(): Promise<boolean> {
+  purgeLegacy();
+  if (accessMemory) return true;
+  return doRefresh();
+}
+
+/** Refresh para consumidores con reintento propio (streaming): nuevo access o null. */
+export async function tryRefresh(): Promise<string | null> {
+  return (await doRefresh()) ? accessMemory : null;
 }
 
 export class AuthHttpError extends Error {
@@ -255,12 +267,12 @@ export class AuthHttpError extends Error {
   }
 }
 
-/** fetch con Bearer + un reintento silencioso de refresh ante 401. */
+/** fetch con Bearer [REDACTED] un reintento silencioso de refresh ante 401. */
 export async function authFetch(path: string, init: RequestInit = {}, retry = true): Promise<Response> {
   const headers: Record<string, string> = { ...(init.headers as Record<string, string>) };
   const access = getAccess();
   if (access) headers['Authorization'] = `Bearer ${access}`;
-  const r = await fetch(`${API}${path}`, { ...init, headers });
+  const r = await fetch(`${API}${path}`, { ...init, headers, credentials: 'include' });
   if (r.status === 401 && retry) {
     const ok = await doRefresh();
     if (ok) return authFetch(path, init, false);

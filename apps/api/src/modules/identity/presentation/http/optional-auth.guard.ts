@@ -2,7 +2,13 @@
 // como anónimo. Para endpoints legacy que atribuyen sin exigir auth (Fase E).
 import { CanActivate, ExecutionContext, Inject, Injectable } from '@nestjs/common';
 import { ACCESS_TOKENS, AccessTokens } from '../../application/ports';
-import { SESSION_REPOSITORY, SessionRepository } from '../../domain/repositories';
+import { touchSessionIfStale } from '../../application/session-activity';
+import {
+  SESSION_REPOSITORY,
+  SessionRepository,
+  USER_REPOSITORY,
+  UserRepository,
+} from '../../domain/repositories';
 import { AppConfig, CONFIG } from '../../../../shared/config';
 import { AuthUser } from './auth.guard';
 
@@ -16,6 +22,7 @@ export class OptionalAuthGuard implements CanActivate {
   constructor(
     @Inject(ACCESS_TOKENS) private readonly access: AccessTokens,
     @Inject(SESSION_REPOSITORY) private readonly sessions: SessionRepository,
+    @Inject(USER_REPOSITORY) private readonly users: UserRepository,
     @Inject(CONFIG) private readonly cfg: AppConfig,
   ) {}
 
@@ -37,7 +44,10 @@ export class OptionalAuthGuard implements CanActivate {
       ) {
         return true;
       }
-      req.user = { id: claims.sub, sessionId: claims.sid, role: claims.role, mfa: s.mfaOk };
+      await touchSessionIfStale(this.sessions, s, now);
+      const u = await this.users.findById(s.userId);
+      if (!u || !u.canAuthenticate()) return true;
+      req.user = { id: claims.sub, sessionId: claims.sid, role: u.role, mfa: s.mfaOk };
     } catch {
       // Anónimo ante cualquier fallo: nunca bloquea.
     }

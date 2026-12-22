@@ -56,7 +56,7 @@ export class SetupTotp {
 
   /** Inicia enrolamiento (requiere sesión válida = re-autenticado). */
   async execute(userId: string, meta: RequestMeta): Promise<Record<string, unknown>> {
-    const rl = await this.limiter.consume(`totp:${userId}`, 20, 3600);
+    const rl = await this.limiter.consume(`totp:${userId}`, 20, 3600, 'closed');
     if (!rl.allowed) throw limiteExcedido(rl.retryAfterSec);
     const existing = await this.totp.findByUser(userId);
     if (existing?.isActive) throw totpYaActivo();
@@ -102,7 +102,7 @@ export class ConfirmTotp {
     code: string,
     meta: RequestMeta,
   ): Promise<Record<string, unknown>> {
-    const rl = await this.limiter.consume(`totp:${userId}`, 20, 3600);
+    const rl = await this.limiter.consume(`totp:${userId}`, 20, 3600, 'closed');
     if (!rl.allowed) throw limiteExcedido(rl.retryAfterSec);
     const t = await this.totp.findByUser(userId);
     if (!t || t.isActive) throw totpSinPendiente();
@@ -211,7 +211,7 @@ export class VerifyMfaLogin {
     input: { mfaToken: string; code: string; deviceLabel?: string },
     meta: RequestMeta,
   ): Promise<Record<string, unknown>> {
-    const rl = await this.limiter.consume(`mfa:${meta.ip ?? 'sin-ip'}`, 10, 300);
+    const rl = await this.limiter.consume(`mfa:${meta.ip ?? 'sin-ip'}`, 10, 300, 'closed');
     if (!rl.allowed) throw limiteExcedido(rl.retryAfterSec);
     const userId = this.mfa.verify(input.mfaToken);
     if (!userId) throw tokenInvalido();
@@ -276,7 +276,7 @@ export class DisableTotp {
     input: { password: string; code: string },
     meta: RequestMeta,
   ): Promise<{ message: string }> {
-    const rl = await this.limiter.consume(`totp:${userId}`, 20, 3600);
+    const rl = await this.limiter.consume(`totp:${userId}`, 20, 3600, 'closed');
     if (!rl.allowed) throw limiteExcedido(rl.retryAfterSec);
     const user = await this.users.findById(userId);
     if (!user) throw tokenInvalido();
@@ -335,7 +335,7 @@ export class RegenerateRecoveryCodes {
     input: { password: string; code: string },
     meta: RequestMeta,
   ): Promise<Record<string, unknown>> {
-    const rl = await this.limiter.consume(`totp:${userId}`, 20, 3600);
+    const rl = await this.limiter.consume(`totp:${userId}`, 20, 3600, 'closed');
     if (!rl.allowed) throw limiteExcedido(rl.retryAfterSec);
     const user = await this.users.findById(userId);
     if (!user) throw tokenInvalido();

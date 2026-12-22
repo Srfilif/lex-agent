@@ -107,6 +107,10 @@ export default function Dashboard({
       const fallos: string[] = [];
       if (conv.status === 'rejected') fallos.push(describe(conv.reason));
       if (proj.status === 'rejected') fallos.push(describe(proj.reason));
+      if (files.status === 'rejected') fallos.push(describe(files.reason));
+      if (uso.status === 'rejected') fallos.push(describe(uso.reason));
+      if (ent.status === 'rejected') fallos.push(describe(ent.reason));
+      if (cob.status === 'rejected') fallos.push(describe(cob.reason));
       setDatos({
         conversaciones: conv.status === 'fulfilled' ? conv.value : [],
         proyectos: proj.status === 'fulfilled' ? proj.value : [],

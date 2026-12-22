@@ -16,25 +16,10 @@ import { Type } from 'class-transformer';
 import { AccessAdmin } from '../../application/access';
 import { RequestMeta } from '../../application/ports';
 import { AuthErrorFilter } from './auth-error.filter';
+import { RawReq, metaOf } from './request-meta';
 import { AuthGuard, AuthUser } from './auth.guard';
 import { CurrentUser } from './current-user.decorator';
 import { Roles, RolesGuard } from './roles.guard';
-
-interface RawReq {
-  headers: Record<string, string | string[] | undefined>;
-  ip?: string;
-}
-
-function metaOf(req: RawReq): RequestMeta {
-  const h = (k: string): string | null => {
-    const v = req.headers[k];
-    if (Array.isArray(v)) return v[0] ?? null;
-    return v ?? null;
-  };
-  const xff = h('x-forwarded-for');
-  const ip = (xff?.split(',')[0]?.trim() || req.ip || null) as string | null;
-  return { ip, userAgent: h('user-agent') };
-}
 
 class WhitelistAddDto {
   @IsString()

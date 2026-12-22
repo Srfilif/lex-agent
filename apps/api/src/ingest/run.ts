@@ -1,6 +1,7 @@
 // CLI de ingesta: lee manifiesto + texto, delega en el caso de uso IngestDocument.
-// Uso: npm run ingest -- ../../data/raw/ley80.manifiesto.json
+// Uso: npm run ingest -- ../../data/raw/ley80.manifiesto.json [--sin-vectores]
 // Idempotente por hash_contenido: si el texto ya existe, no duplica.
+// Sin proveedor de embeddings la ingesta ABORTA, salvo --sin-vectores (FTS explícito).
 import 'reflect-metadata';
 import { createHash } from 'crypto';
 import { readFileSync, existsSync } from 'fs';
@@ -20,12 +21,17 @@ interface Manifiesto {
   autoridad?: string;
   url_original: string;
   archivo: string; // ruta al .txt/.html (relativa al manifiesto o absoluta)
+  vigencia?: string; // declarada con fuente oficial; si falta → vigencia_desconocida
+  jurisdiccion?: string; // 'CO' nacional; si falta → 'CO'
+  fecha_consulta?: string; // YYYY-MM-DD en que se descargó la fuente
 }
 
 async function main(): Promise<void> {
-  const manPath = resolve(process.argv[2] ?? '');
+  const args = process.argv.slice(2);
+  const sinVectores = args.includes('--sin-vectores');
+  const manPath = resolve(args.find((a) => !a.startsWith('--')) ?? '');
   if (!manPath || !existsSync(manPath)) {
-    console.error('Uso: npm run ingest -- <manifiesto.json>');
+    console.error('Uso: npm run ingest -- <manifiesto.json> [--sin-vectores]');
     process.exit(2);
   }
   const man = JSON.parse(readFileSync(manPath, 'utf-8')) as Manifiesto;
@@ -48,21 +54,26 @@ async function main(): Promise<void> {
         tema: man.tema,
         autoridad: man.autoridad ?? 'vinculante',
         url_original: man.url_original,
+        vigencia: man.vigencia,
+        jurisdiccion: man.jurisdiccion,
+        fecha_consulta: man.fecha_consulta ?? null,
       },
       hash,
       chunks,
       onProgress: (m) => console.log(m),
+      permitirSinVectores: sinVectores,
     });
     if (r.duplicado) {
       console.log(`Ya existe: ${r.id} (${r.titulo}). Nada que hacer.`);
     } else {
       console.log(`OK doc=${r.docId} chunks=${r.chunks} dims=${r.dims}`);
       if (r.dims === 0) {
-        console.log(
-          'AVISO: sin vectores (solo FTS). Para vectores: EMBED_PROVIDER=gemini (+EMBED_API_KEY) u ollama + bge-m3.',
-        );
+        console.log('AVISO: sin vectores (solo FTS, degradado explícito con --sin-vectores).');
       }
     }
+  } catch (e) {
+    console.error(`ingesta fallida: ${(e as Error).message}`);
+    process.exitCode = 1;
   } finally {
     await app.close();
   }

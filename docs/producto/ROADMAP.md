@@ -24,9 +24,11 @@ final no-stream sin tools (el modelo inventa tool_calls en streams sin tools),
 stream HTTP 200. Humo `tests/smoke/smoke_chat.mjs` 15/15 verde; 19 asserts nuevos
 del agente en unitarias.
 
-**Frontend `apps/web`**: página única React 19 sin router: pregunta → investigar
-(bloqueante) → informe con veredictos + SECOP + visor de fragmentos. Sin auth,
-sin chat, sin streaming, sin librería Markdown.
+**Frontend `apps/web`** (F1–F7 ✅, verificado 2026-10-27): SPA React 19 sin
+router (estado local + History API): Auth UI con MFA, shell con sidebar y modo
+invitado, chat con streaming SSE y citas clicables, proyectos con uploads,
+cuenta completa, facturación sandbox y admin. (La "página única sin auth" era
+el estado día-7, superado.)
 
 ## 2. Faltantes backend (API)
 

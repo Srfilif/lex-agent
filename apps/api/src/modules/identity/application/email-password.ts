@@ -44,7 +44,7 @@ export class VerifyEmail {
   ) {}
 
   async execute(token: string, meta: RequestMeta): Promise<{ message: string }> {
-    const rl = await this.limiter.consume(`verify:${meta.ip ?? 'sin-ip'}`, 30, 3600);
+    const rl = await this.limiter.consume(`verify:${meta.ip ?? 'sin-ip'}`, 30, 3600, 'closed');
     if (!rl.allowed) throw limiteExcedido(rl.retryAfterSec);
     const now = new Date();
     const t = await this.tokens.findByHash('email_verify', this.gen.sha256hex(token));
@@ -79,7 +79,7 @@ export class ResendVerification {
   ) {}
 
   async execute(email: string, meta: RequestMeta): Promise<{ message: string }> {
-    const rl = await this.limiter.consume(`resend:${meta.ip ?? 'sin-ip'}`, 5, 3600);
+    const rl = await this.limiter.consume(`resend:${meta.ip ?? 'sin-ip'}`, 5, 3600, 'closed');
     if (!rl.allowed) throw limiteExcedido(rl.retryAfterSec);
     const message = 'si existe una cuenta sin verificar, se envió un correo';
     let user = null;
@@ -119,7 +119,7 @@ export class RequestPasswordReset {
   ) {}
 
   async execute(email: string, meta: RequestMeta): Promise<{ message: string }> {
-    const rl = await this.limiter.consume(`forgot:${meta.ip ?? 'sin-ip'}`, 5, 3600);
+    const rl = await this.limiter.consume(`forgot:${meta.ip ?? 'sin-ip'}`, 5, 3600, 'closed');
     if (!rl.allowed) throw limiteExcedido(rl.retryAfterSec);
     const message = 'si existe una cuenta con ese correo, se envió un enlace';
     let user = null;
@@ -171,7 +171,7 @@ export class ResetPassword {
     input: { token: string; password: string },
     meta: RequestMeta,
   ): Promise<{ message: string }> {
-    const rl = await this.limiter.consume(`reset:${meta.ip ?? 'sin-ip'}`, 20, 3600);
+    const rl = await this.limiter.consume(`reset:${meta.ip ?? 'sin-ip'}`, 20, 3600, 'closed');
     if (!rl.allowed) throw limiteExcedido(rl.retryAfterSec);
     const password = parsePassword(input.password);
     const now = new Date();

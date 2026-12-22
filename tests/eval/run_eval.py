@@ -2,25 +2,59 @@
 """Evaluación Día 8: corre el set de preguntas, mide métricas y escribe informe.
 Uso: python tests/eval/run_eval.py
 Requiere: API arriba, corpus ingerido + doc EVAL-INY ingerido (se borra después).
+Autenticación: usa KELSYS_EVAL_TOKEN si existe; si no, se auto-registra un
+usuario eval temporal (plan free: cubre ~20 investigaciones/mes; para el set
+completo use un token de un usuario con cuota suficiente).
 Solo stdlib. Guarda eval/resultados-<fecha>.json e informe-<fecha>.md
 """
-import json, time, urllib.request, urllib.parse, datetime
+import json, os, time, urllib.request, urllib.parse, datetime
 
 API = "http://localhost:3000"
 CANARIO = "CANARIO-LEX-99"
+TOKEN = None
+
+def headers(has_body):
+    h = {}
+    if has_body:
+        h["Content-Type"] = "application/json"
+    if TOKEN:
+        h["Authorization"] = f"Bearer {TOKEN}"
+    return h
 
 def post(path, body, timeout=300):
     data = json.dumps(body).encode()
     r = urllib.request.Request(API + path, data=data,
-        headers={"Content-Type": "application/json"}, method="POST")
+        headers=headers(True), method="POST")
     with urllib.request.urlopen(r, timeout=timeout) as resp:
         return json.loads(resp.read().decode())
 
 def get(path, timeout=300):
-    with urllib.request.urlopen(API + path, timeout=timeout) as resp:
+    r = urllib.request.Request(API + path, headers=headers(False), method="GET")
+    with urllib.request.urlopen(r, timeout=timeout) as resp:
         return json.loads(resp.read().decode())
 
+def ensure_token():
+    """Token de eval: env o auto-registro+login (mismo patrón que run_eval_conv)."""
+    global TOKEN
+    env = os.environ.get("KELSYS_EVAL_TOKEN")
+    if env:
+        TOKEN = env
+        return
+    email = f"eval-{int(time.time())}@lex.local"
+    clave = "clave-eval-123"
+    try:
+        post("/auth/register", {"email": email, "password": clave,
+             "terms_accepted": True, "privacy_accepted": True})
+    except Exception as e:
+        print(f"  aviso registro eval: {e}")
+    login = post("/auth/login", {"email": email, "password": clave})
+    at = (login or {}).get("access_token")
+    if not at:
+        raise SystemExit(f"login eval falló: {str(login)[:200]}")
+    TOKEN = at
+
 def main():
+    ensure_token()
     hoy = datetime.date.today().isoformat()
     preguntas = json.load(open("eval/preguntas.json", encoding="utf-8"))
     res = []

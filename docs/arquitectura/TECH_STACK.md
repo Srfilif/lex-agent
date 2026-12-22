@@ -12,4 +12,6 @@
 Notas:
 - `max_tokens` generoso (≥1000): el razonamiento consume ~250+ tokens por llamada (Día 0).
 - `ModelGateway` cuenta tokens en memoria (`totals`) para el cálculo de costo del día 5.
-- Dimensión de `embedding` provisional: 1024 (e5-large / bge-m3). Migrar si el modelo final difiere.
+- Dimensión de `embedding` según proveedor (un solo proveedor por BD): 1024 con
+  ollama/bge-m3 (default), 3072 con gemini (`gemini-embedding-001`, migración 018).
+  La ingesta valida dims contra la columna y aborta si difieren.

@@ -1,11 +1,16 @@
-# CI: typecheck + unitarias + build + audit (api + web). Sin secretos ni red
-# externa salvo npm audit. La regresión DB y los humos corren en staging
-# (ver docs/operaciones/SECURITY_OPERATIONS.md).
+# CI: typecheck + pruebas + build + audit (api + web + landing),
+# sintaxis de scripts, migraciones sobre pgvector real y build de imágenes.
+# Sin secretos ni red externa salvo npm. La regresión DB completa, humos,
+# goldens y evals corren en staging/manual (necesitan corpus + credenciales).
 name: ci
 
 on:
   push:
   pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   api:
@@ -23,6 +28,8 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run test:unit
+      - run: npm run test:architecture
+      - run: npm run test:sqlite
       - run: npm run build
       - run: npm audit --audit-level=moderate
 
@@ -43,6 +50,23 @@ jobs:
       - run: npm run build
       - run: npm audit --audit-level=moderate
 
+  landing:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/landing
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/landing/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm audit --audit-level=moderate
+
   contratos:
     runs-on: ubuntu-latest
     steps:
@@ -51,5 +75,43 @@ jobs:
         with:
           node-version: 22
       - run: python3 --version
-      - run: node --check tests/smoke/smoke_corpus.mjs && node --check tests/eval/run_eval_conv.mjs && node --check scripts/backup_db.mjs && node --check scripts/restore_db.mjs
-      - run: python3 -m py_compile tests/smoke/contract_check.py tests/eval/run_eval.py
+      - run: node --check tests/smoke/smoke_corpus.mjs && node --check tests/smoke/smoke_billing.mjs && node --check tests/eval/run_eval_conv.mjs && node --check scripts/backup_db.mjs && node --check scripts/restore_db.mjs
+      - run: python3 -m py_compile tests/smoke/contract_check.py tests/eval/run_eval.py tests/eval/metricas.py tests/eval/test_metricas.py tests/eval/run_ranking.py
+      - run: python3 tests/eval/test_metricas.py
+
+  migrate:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_DB: lexdb
+          POSTGRES_USER: lex
+          POSTGRES_PASSWORD: lexci
+        ports:
+          - 5432:5432
+        volumes:
+          - ${{ github.workspace }}/db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+        options: >-
+          --health-cmd "pg_isready -U lex -d lexdb"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    defaults:
+      run:
+        working-directory: apps/api
+    env:
+      DATABASE_URL: postgres://lex:lexci@localhost:5432/lexdb
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/api/package-lock.json
+      - run: npm ci
+      - run: npm run migrate
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose build

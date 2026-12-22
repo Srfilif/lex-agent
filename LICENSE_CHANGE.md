@@ -3,7 +3,7 @@
 - **Licencia anterior:** MIT License (`Copyright (c) 2026 LexAgent contributors`).
 - **Licencia nueva:** PolyForm Noncommercial License 1.0.0.
 - **Fecha del cambio:** 2026-11-18.
-- **Titular que autoriza el cambio:** Andrés Felipe Ángel (SrFilif, sr.filif@gmail.com),
+- **Titular que autoriza el cambio:** Andrés Felipe Ángel (SrFilif, srfilif@gmail.com),
   autor único de los 6 commits del historial git al momento del cambio, sin
   contribuciones externas registradas.
 - **Texto oficial de referencia:** https://polyformproject.org/licenses/noncommercial/1.0.0

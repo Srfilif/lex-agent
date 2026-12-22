@@ -145,10 +145,8 @@ export class PgProjectFileRepository implements ProjectFileRepository {
   }
 
   async saveChunks(fileId: string, projectId: string, chunks: NuevoProjectChunk[]): Promise<void> {
-    const client = await this.db.raw.connect();
-    try {
-      await client.query('BEGIN');
-      const vec7 = this.db.isSqlite ? '$7' : '$7::vector';
+    const vec7 = this.db.isSqlite ? '$7' : '$7::vector';
+    return this.db.raw.transact(async (client) => {
       for (const c of chunks) {
         await client.query(
           `INSERT INTO project_chunks
@@ -157,13 +155,7 @@ export class PgProjectFileRepository implements ProjectFileRepository {
           [fileId, projectId, c.n, c.ruta, c.texto, c.textoContexto, `[${c.embedding.join(',')}]`],
         );
       }
-      await client.query('COMMIT');
-    } catch (e) {
-      await client.query('ROLLBACK');
-      throw e;
-    } finally {
-      client.release();
-    }
+    });
   }
 
   async delete(id: string): Promise<void> {
